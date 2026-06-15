@@ -1,0 +1,14 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(swift --version)",
+      "Bash(xcodebuild -version)",
+      "Bash(xcode-select -p)",
+      "Bash(open /Users/imjaehyeog/Library/Developer/Xcode/DerivedData/MineApp-bflcqobozdhygrfmjpcjtvmzxpez/Build/Products/Debug/MineApp.app)",
+      "Bash(osascript -e 'tell application \"MineApp\" to activate')",
+      "Bash(osascript -e 'tell application \"System Events\" to set frontmost of \\(first process whose name is \"MineApp\"\\) to true')",
+      "Bash(screencapture -x -o /tmp/mineapp_shot.png)",
+      "Read(//tmp/**)"
+    ]
+  }
+}
