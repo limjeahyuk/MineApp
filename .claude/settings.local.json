@@ -8,7 +8,16 @@
       "Bash(osascript -e 'tell application \"MineApp\" to activate')",
       "Bash(osascript -e 'tell application \"System Events\" to set frontmost of \\(first process whose name is \"MineApp\"\\) to true')",
       "Bash(screencapture -x -o /tmp/mineapp_shot.png)",
-      "Read(//tmp/**)"
+      "Read(//tmp/**)",
+      "Bash(xcodebuild -scheme MineApp -configuration Debug -destination 'platform=iOS Simulator,name=iPhone 16' -derivedDataPath /tmp/MineAppBuild build)",
+      "Bash(xcrun simctl *)",
+      "Bash(git -C /Users/insplanet/Develop/Claude/MineApp status --short)",
+      "Bash(sleep 2)",
+      "Bash(echo \"done\")",
+      "Bash(git add *)",
+      "Bash(git commit -m ' *)",
+      "Bash(echo done *)",
+      "Bash(git commit -q -m ' *)"
     ]
   }
 }
