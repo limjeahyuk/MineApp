@@ -14,7 +14,16 @@ struct MultiplayerView: View {
     init(difficulty: Difficulty, onClose: @escaping () -> Void) {
         self.difficulty = difficulty
         self.onClose = onClose
-        _vm = StateObject(wrappedValue: RaceViewModel(service: MockMatchService()))
+        _vm = StateObject(wrappedValue: RaceViewModel(service: Self.makeService()))
+    }
+
+    /// Firebase SDK가 추가되면 실제 온라인 매칭, 없으면 오프라인 목 상대.
+    private static func makeService() -> MatchService {
+        #if canImport(FirebaseFirestore)
+        return FirebaseMatchService()
+        #else
+        return MockMatchService()
+        #endif
     }
 
     var body: some View {

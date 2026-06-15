@@ -33,8 +33,8 @@ protocol MatchService: AnyObject {
     func find(difficulty: Difficulty) async throws -> MatchInfo
     /// 매치 시작 후 상대 관찰/시뮬레이션 시작
     func beginRace()
-    /// 내 결과를 상대에게 알림(실제 서버용; 목에선 무시)
-    func report(phase: RacerPhase, elapsed: Int)
+    /// 내 진행률·결과를 상대에게 알림(실제 서버용; 목에선 무시)
+    func report(progress: Double, phase: RacerPhase, elapsed: Int)
     /// 매치 종료/이탈
     func leave()
 }
@@ -82,8 +82,8 @@ final class MockMatchService: MatchService {
         }
     }
 
-    func report(phase: RacerPhase, elapsed: Int) {
-        // 목에서는 처리 없음 (실제 서버에선 내 결과를 상대에게 전송)
+    func report(progress: Double, phase: RacerPhase, elapsed: Int) {
+        // 목에서는 처리 없음 (실제 서버에선 내 진행/결과를 상대에게 전송)
     }
 
     func leave() { timer?.invalidate(); timer = nil }

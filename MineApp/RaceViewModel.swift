@@ -24,6 +24,12 @@ final class RaceViewModel: ObservableObject {
             .sink { [weak self] in self?.objectWillChange.send() }
             .store(in: &cancellables)
 
+        // 변경 적용 후 내 진행률을 상대에게 보고
+        game.objectWillChange
+            .receive(on: RunLoop.main)
+            .sink { [weak self] in self?.reportProgress() }
+            .store(in: &cancellables)
+
         // 로컬 게임의 승/패 감지
         game.$state
             .sink { [weak self] state in self?.handleLocal(state) }
@@ -73,14 +79,19 @@ final class RaceViewModel: ObservableObject {
         guard flow == .racing, result == nil else { return }
         switch state {
         case .won:
-            service.report(phase: .won, elapsed: game.elapsed)
+            service.report(progress: 1, phase: .won, elapsed: game.elapsed)
             finish(.win)
         case .lost:
-            service.report(phase: .lost, elapsed: game.elapsed)
+            service.report(progress: myProgress, phase: .lost, elapsed: game.elapsed)
             finish(.lose)
         default:
             break
         }
+    }
+
+    private func reportProgress() {
+        guard flow == .racing, result == nil else { return }
+        service.report(progress: myProgress, phase: .playing, elapsed: game.elapsed)
     }
 
     private func handleOpponent(_ status: OpponentStatus) {

@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(FirebaseCore)
+import FirebaseCore
+#endif
 
 @main
 struct MineAppApp: App {
@@ -6,6 +9,9 @@ struct MineAppApp: App {
         if CommandLine.arguments.contains("--selftest") {
             MainActor.assumeIsolated { SelfTest.run() }   // 검증 후 exit()
         }
+        #if canImport(FirebaseCore)
+        FirebaseApp.configure()   // GoogleService-Info.plist 필요 (셋업 후 자동 활성화)
+        #endif
     }
 
     var body: some Scene {
