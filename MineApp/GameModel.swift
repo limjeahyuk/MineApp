@@ -1,6 +1,19 @@
 import SwiftUI
 import Combine
 
+/// 시드 기반 결정적 난수 생성기 — 멀티(레이스)에서 양쪽이 동일한 보드를 생성하기 위함. SplitMix64.
+struct SeededGenerator: RandomNumberGenerator {
+    private var state: UInt64
+    init(seed: UInt64) { state = (seed == 0) ? 0x9E3779B97F4A7C15 : seed }
+    mutating func next() -> UInt64 {
+        state &+= 0x9E3779B97F4A7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
+        z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+        return z ^ (z >> 31)
+    }
+}
+
 /// 난이도 정의 (클래식 지뢰찾기 기준)
 enum Difficulty: String, CaseIterable, Identifiable {
     case beginner = "초급"
@@ -13,7 +26,7 @@ enum Difficulty: String, CaseIterable, Identifiable {
         switch self {
         case .beginner: return 9
         case .intermediate: return 16
-        case .expert: return 16
+        case .expert: return 30   // 세로로 긴 형태 (폰 화면에 맞춤)
         }
     }
 
@@ -21,7 +34,7 @@ enum Difficulty: String, CaseIterable, Identifiable {
         switch self {
         case .beginner: return 9
         case .intermediate: return 16
-        case .expert: return 30
+        case .expert: return 16
         }
     }
 
@@ -65,6 +78,9 @@ final class GameModel: ObservableObject {
         }
     }
 
+    /// 멀티(레이스) 공유 시드. nil이면 싱글플레이(랜덤 배치).
+    private(set) var seed: UInt64?
+
     private var minesPlaced = false
     private var timer: Timer?
     private let offsets = [(-1,-1),(-1,0),(-1,1),(0,-1),(0,1),(1,-1),(1,0),(1,1)]
@@ -88,6 +104,7 @@ final class GameModel: ObservableObject {
         stopTimer()
         elapsed = 0
         minesPlaced = false
+        seed = nil
         state = .ready
         var id = 0
         grid = (0..<rows).map { _ in
@@ -96,6 +113,28 @@ final class GameModel: ObservableObject {
                 return Cell(id: id)
             }
         }
+    }
+
+    /// 멀티 레이스 시작: 공유 시드로 양쪽이 동일한 보드를 만들고, 지정한 안전 칸을 미리 연다.
+    /// (난이도는 호출 전에 양쪽이 동일하게 맞춰 둔다)
+    func startSeededGame(seed: UInt64, safeR: Int, safeC: Int) {
+        stopTimer()
+        elapsed = 0
+        self.seed = seed
+        minesPlaced = false
+        var id = 0
+        grid = (0..<rows).map { _ in
+            (0..<cols).map { _ -> Cell in
+                defer { id += 1 }
+                return Cell(id: id)
+            }
+        }
+        var rng = SeededGenerator(seed: seed)
+        placeMines(safeR: safeR, safeC: safeC, using: &rng)
+        minesPlaced = true
+        state = .playing
+        floodReveal(from: safeR, safeC)   // 양쪽 동일한 시작 지점 오픈
+        startTimer()
     }
 
     // MARK: - 사용자 동작
@@ -107,7 +146,8 @@ final class GameModel: ObservableObject {
         guard !grid[r][c].isFlagged else { return }
 
         if !minesPlaced {
-            placeMines(safeR: r, safeC: c)
+            var rng = SystemRandomNumberGenerator()
+            placeMines(safeR: r, safeC: c, using: &rng)
             minesPlaced = true
             state = .playing
             startTimer()
@@ -139,7 +179,7 @@ final class GameModel: ObservableObject {
     // MARK: - 내부 로직
 
     /// 첫 클릭 칸과 그 주변에는 지뢰를 두지 않는다 (첫 클릭 안전 보장)
-    private func placeMines(safeR: Int, safeC: Int) {
+    private func placeMines<G: RandomNumberGenerator>(safeR: Int, safeC: Int, using rng: inout G) {
         var forbidden = Set<Int>()
         forbidden.insert(safeR * cols + safeC)
         for (dr, dc) in offsets {
@@ -148,7 +188,7 @@ final class GameModel: ObservableObject {
         }
 
         var candidates = (0..<(rows * cols)).filter { !forbidden.contains($0) }
-        candidates.shuffle()
+        candidates.shuffle(using: &rng)
 
         for p in candidates.prefix(difficulty.mineCount) {
             grid[p / cols][p % cols].isMine = true

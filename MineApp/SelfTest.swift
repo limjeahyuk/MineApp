@@ -106,6 +106,21 @@ enum SelfTest {
             }
         }
 
+        // ── 멀티(레이스): 시드 기반 결정적 보드 ──────────
+        print("\n[멀티] 시드 기반 결정적 보드")
+        func layout(_ g: GameModel) -> [Bool] { g.grid.flatMap { $0 }.map { $0.isMine } }
+        let m1 = GameModel(); m1.difficulty = .intermediate
+        m1.startSeededGame(seed: 0xABCDEF, safeR: 8, safeC: 8)
+        let m2 = GameModel(); m2.difficulty = .intermediate
+        m2.startSeededGame(seed: 0xABCDEF, safeR: 8, safeC: 8)
+        let m3 = GameModel(); m3.difficulty = .intermediate
+        m3.startSeededGame(seed: 0x123456, safeR: 8, safeC: 8)
+        check(layout(m1) == layout(m2), "같은 시드 → 동일한 지뢰 배치")
+        check(layout(m1) != layout(m3), "다른 시드 → 다른 지뢰 배치")
+        check(layout(m1).filter { $0 }.count == Difficulty.intermediate.mineCount, "시드 보드 지뢰 수 = 40")
+        check(m1.state == .playing, "시드 게임 시작 → playing")
+        check(m1.grid[8][8].isRevealed && !m1.grid[8][8].isMine, "지정 안전 칸 미리 열림")
+
         print("\n──────────────────────────────")
         print("결과: \(pass) PASS / \(fail) FAIL")
         exit(fail == 0 ? 0 : 1)

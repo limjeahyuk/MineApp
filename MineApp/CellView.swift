@@ -4,21 +4,29 @@ struct CellView: View {
     let cell: Cell
     let gameEnded: Bool
     let flagMode: Bool
-    let size: CGFloat
+    let cellSize: CGSize
     let onReveal: () -> Void
     let onFlag: () -> Void
+
+    /// 글자/이모지 크기는 셀의 짧은 변 기준으로 스케일
+    private var unit: CGFloat { min(cellSize.width, cellSize.height) }
 
     var body: some View {
         ZStack {
             background
             content
         }
-        .frame(width: size, height: size)
+        .frame(width: cellSize.width, height: cellSize.height)
         .contentShape(Rectangle())
         // 일반 모드 → 탭: 칸 열기 / 길게: 깃발
-        // 깃발 모드 → 탭: 깃발 / 길게: 칸 열기  (우하단 깃발 버튼으로 전환)
+        // 깃발 모드 → 탭: 깃발 / 길게: 칸 열기  (헤더의 깃발 버튼으로 전환)
         .onTapGesture {
-            if flagMode { flagAction() } else { onReveal() }
+            if flagMode {
+                // 깃발 모드: 닫힌 칸은 깃발 / 열린 숫자는 주변 일괄 열기(chord)
+                if cell.isRevealed { onReveal() } else { flagAction() }
+            } else {
+                onReveal()
+            }
         }
         .onLongPressGesture(minimumDuration: 0.3) {
             if flagMode { onReveal() } else { flagAction() }
@@ -63,16 +71,16 @@ struct CellView: View {
         if cell.isFlagged && !cell.isRevealed {
             // 게임이 끝났는데 지뢰가 아닌 곳에 깃발이면 오답 표시
             if gameEnded && !cell.isMine {
-                Text("❌").font(.system(size: size * 0.5))
+                Text("❌").font(.system(size: unit * 0.5))
             } else {
-                Text("🚩").font(.system(size: size * 0.5))
+                Text("🚩").font(.system(size: unit * 0.5))
             }
         } else if cell.isRevealed {
             if cell.isMine {
-                Text("💣").font(.system(size: size * 0.52))
+                Text("💣").font(.system(size: unit * 0.52))
             } else if cell.adjacent > 0 {
                 Text("\(cell.adjacent)")
-                    .font(.system(size: size * 0.58, weight: .heavy, design: .rounded))
+                    .font(.system(size: unit * 0.58, weight: .heavy, design: .rounded))
                     .foregroundColor(numberColor(cell.adjacent))
             }
         }
