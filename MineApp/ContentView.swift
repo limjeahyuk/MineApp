@@ -5,20 +5,10 @@ struct ContentView: View {
     @State private var flagMode = false        // 깃발 모드: 탭=깃발, 길게=칸 열기
     @State private var showDifficulty = true   // 난이도 탭: 대기/승리 시 표시, 플레이/패배 시 숨김
     @State private var showLossPopup = false   // 패배 시 재시도 팝업
+    @State private var showMultiplayer = false // 멀티플레이(레이스) 화면
 
-    // 셀 크기는 가용 영역(가로·세로)에 맞춰 화면에 다 보이도록 채운다(스크롤 없음).
-    private let maxCell: CGFloat = 64
-    private let cellSpacing: CGFloat = 1.5
-    private let boardPadding: CGFloat = 5
     private let contentMaxWidth: CGFloat = 460
-
-    // MARK: 다크 테마 색상
     private let appBackground = Color(red: 0.07, green: 0.08, blue: 0.10)
-    private let boardFrame = Color(white: 0.16)
-
-    private var gameEnded: Bool {
-        game.state == .won || game.state == .lost
-    }
 
     var body: some View {
         VStack(spacing: 12) {
@@ -29,6 +19,7 @@ struct ContentView: View {
             header
             boardArea
             statusText
+            multiplayerButton
         }
         .padding(.horizontal, 8)
         .padding(.top, 10)
@@ -37,6 +28,9 @@ struct ContentView: View {
         .background(appBackground.ignoresSafeArea())
         .overlay {
             if showLossPopup { lossPopup }
+        }
+        .fullScreenCover(isPresented: $showMultiplayer) {
+            MultiplayerView(difficulty: .beginner) { showMultiplayer = false }
         }
         .onChange(of: game.state) { _, newValue in
             // 시작(playing)·패배(lost) 시 난이도 탭을 접는다. 대기/승리 시 펼치고,
@@ -118,15 +112,25 @@ struct ContentView: View {
             .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(white: 0.25), lineWidth: 1))
     }
 
-    // MARK: 보드 — 보드 전체가 화면에 들어오도록 셀 크기를 맞춘다(스크롤 없음)
+    // MARK: 보드 (싱글·멀티 공용 BoardView)
 
     private var boardArea: some View {
-        GeometryReader { geo in
-            let cell = cellSize(in: geo.size)
-            board(cell: cell)
-                .frame(width: geo.size.width, height: geo.size.height, alignment: .center)
+        BoardView(game: game, flagMode: flagMode)
+    }
+
+    /// 멀티플레이(레이스) 진입 버튼
+    private var multiplayerButton: some View {
+        Button {
+            showMultiplayer = true
+        } label: {
+            Label("멀티플레이 레이스", systemImage: "person.2.fill")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundColor(.white)
+                .frame(maxWidth: contentMaxWidth)
+                .frame(height: 46)
+                .background(RoundedRectangle(cornerRadius: 12).fill(Color(red: 0.20, green: 0.45, blue: 0.85)))
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .buttonStyle(.plain)
     }
 
     /// 깃발 모드 전환 버튼 (켜면 탭=깃발 / 길게=칸 열기). 헤더의 얼굴 버튼 옆에 위치.
@@ -158,44 +162,6 @@ struct ContentView: View {
         .buttonStyle(.plain)
         .accessibilityLabel(flagMode ? "깃발 모드 켜짐" : "깃발 모드 꺼짐")
         .animation(.easeInOut(duration: 0.15), value: flagMode)
-    }
-
-    /// 가용 영역(너비·높이)에 맞춰 보드 전체가 화면에 들어오도록 셀 크기를 계산.
-    /// 칸이 많아도(고급 등) 스크롤 없이 다 보이도록 줄이고, 종횡비만 제한한다.
-    private func cellSize(in size: CGSize) -> CGSize {
-        let cols = CGFloat(game.cols)
-        let rows = CGFloat(game.rows)
-        let usableW = size.width  - boardPadding * 2 - cellSpacing * (cols - 1)
-        let usableH = size.height - boardPadding * 2 - cellSpacing * (rows - 1)
-        var w = min(maxCell, usableW / cols)
-        var h = min(maxCell, usableH / rows)
-        // 한 변이 다른 변의 1.35배를 넘지 않도록 (셀 모양 유지)
-        let ratio: CGFloat = 1.35
-        if h > w * ratio { h = w * ratio }
-        else if w > h * ratio { w = h * ratio }
-        return CGSize(width: max(w, 1), height: max(h, 1))
-    }
-
-    private func board(cell: CGSize) -> some View {
-        VStack(spacing: cellSpacing) {
-            ForEach(game.grid.indices, id: \.self) { r in
-                HStack(spacing: cellSpacing) {
-                    ForEach(game.grid[r].indices, id: \.self) { c in
-                        CellView(
-                            cell: game.grid[r][c],
-                            gameEnded: gameEnded,
-                            flagMode: flagMode,
-                            cellSize: cell,
-                            onReveal: { game.reveal(r, c) },
-                            onFlag: { game.toggleFlag(r, c) }
-                        )
-                    }
-                }
-            }
-        }
-        .padding(boardPadding)
-        .background(boardFrame)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 
     @ViewBuilder
