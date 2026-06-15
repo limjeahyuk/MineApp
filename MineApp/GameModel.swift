@@ -19,6 +19,7 @@ enum Difficulty: String, CaseIterable, Identifiable {
     case beginner = "초급"
     case intermediate = "중급"
     case expert = "고급"
+    case ultimate = "최고급"
 
     var id: String { rawValue }
 
@@ -26,7 +27,8 @@ enum Difficulty: String, CaseIterable, Identifiable {
         switch self {
         case .beginner: return 9
         case .intermediate: return 16
-        case .expert: return 30   // 세로로 긴 형태 (폰 화면에 맞춤)
+        case .expert: return 30      // 세로로 긴 형태 (폰 화면에 맞춤)
+        case .ultimate: return 18    // 가로로 긴 초대형 (가로 화면용)
         }
     }
 
@@ -35,6 +37,7 @@ enum Difficulty: String, CaseIterable, Identifiable {
         case .beginner: return 9
         case .intermediate: return 16
         case .expert: return 16
+        case .ultimate: return 40
         }
     }
 
@@ -43,6 +46,30 @@ enum Difficulty: String, CaseIterable, Identifiable {
         case .beginner: return 10
         case .intermediate: return 40
         case .expert: return 99
+        case .ultimate: return 180
+        }
+    }
+
+    /// 가로 화면이 어울리는 난이도(가로로 긴 판)
+    var prefersLandscape: Bool { self == .ultimate }
+
+    /// 판 코드의 접두 글자 (대전 코드 인코딩용)
+    var code: Character {
+        switch self {
+        case .beginner: return "B"
+        case .intermediate: return "I"
+        case .expert: return "E"
+        case .ultimate: return "U"
+        }
+    }
+
+    init?(code: Character) {
+        switch code {
+        case "B", "b": self = .beginner
+        case "I", "i": self = .intermediate
+        case "E", "e": self = .expert
+        case "U", "u": self = .ultimate
+        default: return nil
         }
     }
 }
@@ -65,6 +92,12 @@ enum GameState {
     case lost
 }
 
+/// 게임 모드
+enum GameMode {
+    case solo     // 혼자: 매번 랜덤, 첫 클릭 위치 기준 안전 배치
+    case versus   // 대전: 판 코드(시드)로 고정된 같은 판, 안전 시작 칸 자동 오픈
+}
+
 @MainActor
 final class GameModel: ObservableObject {
 
@@ -73,15 +106,22 @@ final class GameModel: ObservableObject {
     @Published private(set) var elapsed: Int = 0
     @Published var difficulty: Difficulty = .beginner {
         didSet {
-            guard difficulty != oldValue else { return }
-            newGame()
+            guard !isReconfiguring, difficulty != oldValue else { return }
+            // 난이도를 바꾸면 현재 모드에 맞춰 새 게임을 시작한다.
+            switch mode {
+            case .solo:   newGame()
+            case .versus: newRandomVersus()
+            }
         }
     }
+    /// 현재 모드 (혼자 / 판 코드 대전)
+    @Published private(set) var mode: GameMode = .solo
 
-    /// 멀티(레이스) 공유 시드. nil이면 싱글플레이(랜덤 배치).
+    /// 멀티(레이스)·대전 공유 시드. nil이면 싱글플레이(랜덤 배치).
     private(set) var seed: UInt64?
 
     private var minesPlaced = false
+    private var isReconfiguring = false   // 내부에서 difficulty를 바꿀 때 didSet 재진입 방지
     private var timer: Timer?
     private let offsets = [(-1,-1),(-1,0),(-1,1),(0,-1),(0,1),(1,-1),(1,0),(1,1)]
 
@@ -92,6 +132,12 @@ final class GameModel: ObservableObject {
     var minesRemaining: Int {
         let flags = grid.reduce(0) { $0 + $1.lazy.filter { $0.isFlagged }.count }
         return difficulty.mineCount - flags
+    }
+
+    /// 현재 대전 판의 코드. 대전 모드가 아니면 nil.
+    var boardCode: String? {
+        guard mode == .versus, let seed else { return nil }
+        return Self.makeCode(difficulty: difficulty, seed: seed)
     }
 
     init() {
@@ -105,7 +151,96 @@ final class GameModel: ObservableObject {
         elapsed = 0
         minesPlaced = false
         seed = nil
+        mode = .solo
         state = .ready
+        buildEmptyGrid()
+    }
+
+    /// 시작 화면에서 고른 난이도로 혼자(solo) 새 게임을 시작한다.
+    /// (난이도 didSet의 자동 재시작을 막고 명시적으로 한 번만 새 판을 만든다)
+    func startSolo(difficulty newDifficulty: Difficulty) {
+        isReconfiguring = true
+        difficulty = newDifficulty
+        isReconfiguring = false
+        newGame()
+    }
+
+    /// 시작 화면에서 고른 난이도로 판 코드 대전을 시작한다. (랜덤 시드의 새 판)
+    func startVersus(difficulty newDifficulty: Difficulty) {
+        isReconfiguring = true
+        difficulty = newDifficulty
+        isReconfiguring = false
+        newRandomVersus()
+    }
+
+    /// 멀티 레이스 시작: 공유 시드 + 지정 안전 칸으로 양쪽 동일 보드. 즉시 시작(동시 출발).
+    /// (난이도는 호출 전에 양쪽이 동일하게 맞춰 둔다)
+    func startSeededGame(seed: UInt64, safeR: Int, safeC: Int) {
+        stopTimer()
+        elapsed = 0
+        self.seed = seed
+        buildSeededBoard(seed: seed, safeR: safeR, safeC: safeC)
+        state = .playing
+        startTimer()
+    }
+
+    /// 판 코드 대전 시작: 시드로 안전 칸까지 결정해 양쪽이 완전히 같은 판을 만든다.
+    /// 레이스(동시 출발)와 달리 ready로 두고, 각자의 첫 행동에서 타이머가 시작된다.
+    func startVersus(seed: UInt64) {
+        stopTimer()
+        elapsed = 0
+        mode = .versus
+        self.seed = seed
+        // 안전 시작 칸도 시드로 결정 → 같은 코드면 시작 화면까지 동일
+        var gen = SeededGenerator(seed: seed)
+        let idx = Int(gen.next() % UInt64(rows * cols))
+        buildSeededBoard(seed: seed, safeR: idx / cols, safeC: idx % cols)
+        state = .ready
+    }
+
+    /// 대전 카운트다운(3·2·1)이 끝나는 순간 호출 — 타이머를 시작해 동시 출발한다.
+    func beginVersusPlay() {
+        guard mode == .versus, state == .ready else { return }
+        state = .playing
+        startTimer()
+    }
+
+    /// 대전: 랜덤 시드로 새 판
+    func newRandomVersus() {
+        startVersus(seed: UInt64(UInt32.random(in: 0...UInt32.max)))
+    }
+
+    /// 대전: 판 코드를 해석해 같은 판을 불러온다. 성공하면 true.
+    func loadVersus(code: String) -> Bool {
+        guard let (diff, seed) = Self.parse(code: code) else { return false }
+        isReconfiguring = true
+        difficulty = diff
+        isReconfiguring = false
+        startVersus(seed: seed)
+        return true
+    }
+
+    /// 혼자 ↔ 대전 모드 전환
+    func setMode(_ newMode: GameMode) {
+        guard newMode != mode else { return }
+        switch newMode {
+        case .solo:   newGame()
+        case .versus: newRandomVersus()
+        }
+    }
+
+    /// 얼굴(리셋) 버튼: 현재 모드 기준 재시작. 대전이면 같은 판(같은 시드) 재도전.
+    func resetCurrentGame() {
+        switch mode {
+        case .solo:
+            newGame()
+        case .versus:
+            if let seed { startVersus(seed: seed) }
+            else { newRandomVersus() }
+        }
+    }
+
+    private func buildEmptyGrid() {
         var id = 0
         grid = (0..<rows).map { _ in
             (0..<cols).map { _ -> Cell in
@@ -115,26 +250,14 @@ final class GameModel: ObservableObject {
         }
     }
 
-    /// 멀티 레이스 시작: 공유 시드로 양쪽이 동일한 보드를 만들고, 지정한 안전 칸을 미리 연다.
-    /// (난이도는 호출 전에 양쪽이 동일하게 맞춰 둔다)
-    func startSeededGame(seed: UInt64, safeR: Int, safeC: Int) {
-        stopTimer()
-        elapsed = 0
-        self.seed = seed
+    /// 빈 그리드 + 시드 기반 지뢰 배치 + 안전 칸 영역 오픈 (상태/타이머는 호출자가 설정)
+    private func buildSeededBoard(seed: UInt64, safeR: Int, safeC: Int) {
         minesPlaced = false
-        var id = 0
-        grid = (0..<rows).map { _ in
-            (0..<cols).map { _ -> Cell in
-                defer { id += 1 }
-                return Cell(id: id)
-            }
-        }
+        buildEmptyGrid()
         var rng = SeededGenerator(seed: seed)
         placeMines(safeR: safeR, safeC: safeC, using: &rng)
         minesPlaced = true
-        state = .playing
-        floodReveal(from: safeR, safeC)   // 양쪽 동일한 시작 지점 오픈
-        startTimer()
+        floodReveal(from: safeR, safeC)
     }
 
     // MARK: - 사용자 동작
@@ -145,10 +268,14 @@ final class GameModel: ObservableObject {
         guard inBounds(r, c) else { return }
         guard !grid[r][c].isFlagged else { return }
 
-        if !minesPlaced {
-            var rng = SystemRandomNumberGenerator()
-            placeMines(safeR: r, safeC: c, using: &rng)
-            minesPlaced = true
+        // 첫 행동에서 게임 시작 + 타이머. 혼자 모드는 이때 지뢰를 배치하고,
+        // 대전 모드는 이미 시드로 배치돼 있으므로 타이머만 시작한다.
+        if state == .ready {
+            if !minesPlaced {
+                var rng = SystemRandomNumberGenerator()
+                placeMines(safeR: r, safeC: c, using: &rng)
+                minesPlaced = true
+            }
             state = .playing
             startTimer()
         }
@@ -173,6 +300,11 @@ final class GameModel: ObservableObject {
     func toggleFlag(_ r: Int, _ c: Int) {
         guard state == .ready || state == .playing else { return }
         guard inBounds(r, c), !grid[r][c].isRevealed else { return }
+        // 대전 모드는 보드가 이미 깔려 있으므로 첫 행동이 깃발이어도 타이머를 시작한다.
+        if state == .ready && minesPlaced {
+            state = .playing
+            startTimer()
+        }
         grid[r][c].isFlagged.toggle()
     }
 
@@ -266,10 +398,46 @@ final class GameModel: ObservableObject {
         }
         state = .won
         stopTimer()
+        recordWin()
         for r in 0..<rows {
             for c in 0..<cols where grid[r][c].isMine {
                 grid[r][c].isFlagged = true
             }
+        }
+    }
+
+    // MARK: - 판 코드 / 최고 기록
+
+    /// 난이도 + 시드 → 사람이 주고받기 쉬운 코드. 예: "I-3F8A2C"
+    static func makeCode(difficulty: Difficulty, seed: UInt64) -> String {
+        let s = String(seed & 0xFFFF_FFFF, radix: 36, uppercase: true)
+        return "\(difficulty.code)-\(s)"
+    }
+
+    /// 코드 → (난이도, 시드). 대소문자/공백/대시 등은 무시한다. 형식이 틀리면 nil.
+    static func parse(code: String) -> (Difficulty, UInt64)? {
+        let cleaned = code.uppercased().filter { $0.isLetter || $0.isNumber }
+        guard let first = cleaned.first, let diff = Difficulty(code: first) else { return nil }
+        let seedPart = String(cleaned.dropFirst())
+        guard !seedPart.isEmpty, let seed = UInt64(seedPart, radix: 36) else { return nil }
+        return (diff, seed)
+    }
+
+    /// 같은 코드 판에 대한 내 최고 클리어 시간(초). 없으면 nil.
+    func bestTime(forCode code: String) -> Int? {
+        let v = UserDefaults.standard.integer(forKey: Self.bestKey(code))
+        return v > 0 ? v : nil
+    }
+
+    private static func bestKey(_ code: String) -> String { "best_\(code)" }
+
+    /// 대전 승리 시 최고 기록 갱신
+    private func recordWin() {
+        guard mode == .versus, let code = boardCode else { return }
+        let key = Self.bestKey(code)
+        let prev = UserDefaults.standard.integer(forKey: key)
+        if prev == 0 || elapsed < prev {
+            UserDefaults.standard.set(elapsed, forKey: key)
         }
     }
 

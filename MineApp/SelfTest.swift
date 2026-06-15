@@ -121,6 +121,62 @@ enum SelfTest {
         check(m1.state == .playing, "시드 게임 시작 → playing")
         check(m1.grid[8][8].isRevealed && !m1.grid[8][8].isMine, "지정 안전 칸 미리 열림")
 
+        // ── 대전: 판 코드 (왕복 / 재현성 / 거부) ──────────
+        print("\n[대전] 판 코드")
+        for diff in Difficulty.allCases {
+            let seed: UInt64 = 0x1234_ABCD
+            let code = GameModel.makeCode(difficulty: diff, seed: seed)
+            if let (pd, ps) = GameModel.parse(code: code) {
+                check(pd == diff && ps == seed, "\(diff.rawValue): 코드 왕복 복원 (\(code))")
+            } else {
+                check(false, "\(diff.rawValue): 코드 파싱 실패 (\(code))")
+            }
+        }
+
+        // startVersus 재현성: 같은 시드 → 같은 보드 + 같은 시작 칸 (안전칸도 시드로 결정)
+        let v1 = GameModel(); v1.difficulty = .intermediate; v1.startVersus(seed: 0xBEEF)
+        let v2 = GameModel(); v2.difficulty = .intermediate; v2.startVersus(seed: 0xBEEF)
+        check(layout(v1) == layout(v2), "대전: 같은 시드 → 동일 배치")
+        let rev1 = v1.grid.flatMap { $0 }.map { $0.isRevealed }
+        let rev2 = v2.grid.flatMap { $0 }.map { $0.isRevealed }
+        check(rev1 == rev2, "대전: 같은 시드 → 동일 시작(열린) 칸")
+        check(v1.mode == .versus, "대전: 모드 versus")
+        check(v1.state == .ready, "대전: 첫 행동 전 ready (타이머 멈춤)")
+        check(v1.grid.flatMap { $0 }.contains { $0.isRevealed }, "대전: 시작 시 안전 영역 자동 오픈")
+        check(v1.grid.flatMap { $0 }.filter { $0.isRevealed }.allSatisfy { !$0.isMine }, "대전: 열린 칸은 모두 안전")
+        check(layout(v1).filter { $0 }.count == Difficulty.intermediate.mineCount, "대전: 지뢰 수 = 40")
+
+        // boardCode → loadVersus 로 같은 판 복원
+        let vc = GameModel(); vc.difficulty = .expert; vc.startVersus(seed: 0xC0FFEE)
+        if let code = vc.boardCode {
+            let v3 = GameModel()
+            check(v3.loadVersus(code: code), "boardCode 로 불러오기 성공 (\(code))")
+            check(v3.difficulty == .expert, "불러온 난이도 일치")
+            check(layout(v3) == layout(vc), "boardCode 로 불러온 판이 원본과 동일")
+        } else {
+            check(false, "boardCode 생성 실패")
+        }
+
+        // 입력 정규화 / 잘못된 코드 거부
+        check(GameModel.parse(code: "i 3f8a2c") != nil, "소문자/공백 코드도 허용")
+        check(GameModel.parse(code: "") == nil, "빈 코드 거부")
+        check(GameModel.parse(code: "Z-123") == nil, "알 수 없는 난이도 글자 거부")
+        check(GameModel.parse(code: "I-") == nil, "시드 없는 코드 거부")
+
+        // 대전 카운트다운 시작점: ready → beginVersusPlay → playing
+        let vp = GameModel(); vp.difficulty = .beginner; vp.startVersus(seed: 0xABC)
+        check(vp.state == .ready, "대전: 시작 전 ready (카운트다운 대기)")
+        check(vp.elapsed == 0, "대전: 시작 전 경과 0")
+        vp.beginVersusPlay()
+        check(vp.state == .playing, "대전: beginVersusPlay → playing")
+
+        // 최고급 난이도
+        print("\n[최고급] 18×40 초대형")
+        check(Difficulty.ultimate.rows == 18 && Difficulty.ultimate.cols == 40, "최고급 = 18×40")
+        check(Difficulty.ultimate.mineCount == 180, "최고급 지뢰 = 180")
+        check(Difficulty.ultimate.prefersLandscape, "최고급은 가로 선호")
+        check(GameModel.parse(code: "U-1Z")?.0 == .ultimate, "최고급 코드(U) 파싱")
+
         print("\n──────────────────────────────")
         print("결과: \(pass) PASS / \(fail) FAIL")
         exit(fail == 0 ? 0 : 1)
