@@ -82,6 +82,8 @@ struct StartView: View {
     @State private var pickerFor: MultiMode? = nil
     /// 친구와 대전(방 코드) 시트 표시 여부
     @State private var showFriend = false
+    /// 랭킹 화면 표시 여부
+    @State private var showRanking = false
 
     private let appBackground = Color(red: 0.07, green: 0.08, blue: 0.10)
     private let contentMaxWidth: CGFloat = 460
@@ -122,6 +124,7 @@ struct StartView: View {
                 titleBlock
                 soloSection
                 multiSection
+                rankingButton
                 footer
             }
             .frame(maxWidth: contentMaxWidth)
@@ -150,6 +153,41 @@ struct StartView: View {
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
         }
+        .sheet(isPresented: $showRanking) {
+            RankingView(onClose: { showRanking = false })
+        }
+    }
+
+    // MARK: 랭킹 진입
+
+    /// 난이도별 최고 기록 + 전체 랭킹 보기
+    private var rankingButton: some View {
+        Button {
+            Haptics.tap()
+            showRanking = true
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "trophy.fill")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundColor(.black)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("랭킹")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundColor(.black)
+                    Text("난이도별 최고 기록 · 전체 순위")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(.black.opacity(0.65))
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundColor(.black.opacity(0.55))
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .background(RoundedRectangle(cornerRadius: 16).fill(Color(red: 0.95, green: 0.78, blue: 0.30)))
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: 타이틀

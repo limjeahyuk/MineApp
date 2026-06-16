@@ -114,6 +114,7 @@ final class GameModel: ObservableObject {
 
     private var isReconfiguring = false   // 내부에서 difficulty를 바꿀 때 didSet 재진입 방지
     private var minesPlaced = false       // 지뢰가 이미 배치됐는지. 솔로는 첫 클릭 때 배치(첫 클릭 안전)
+    private var isSolo = true              // 솔로 게임 여부 — 랭킹은 솔로 클리어만 기록(레이스 제외)
     private var timer: Timer?
     private let offsets = [(-1,-1),(-1,0),(-1,1),(0,-1),(0,1),(1,-1),(1,0),(1,1)]
 
@@ -129,6 +130,9 @@ final class GameModel: ObservableObject {
     /// 공유 보드 동작을 서버로 내보내는 훅 (RaceViewModel이 연결).
     var onPushReveal: ((_ safe: [Int], _ exploded: [Int]) -> Void)?   // 내가 연 칸들
     var onPushFlag: ((_ index: Int, _ set: Bool) -> Void)?            // 내 깃발 on/off
+
+    /// 솔로 스피드 클리어 시 호출 — 랭킹 기록용 (난이도, 클리어 시간 초). 레이스에서는 호출되지 않는다.
+    var onSoloWin: ((Difficulty, Int) -> Void)?
 
     // 한 동작에서 새로 열린 칸을 모아 한 번에 내보내기 위한 버퍼
     private var pendingSafe: [Int] = []
@@ -199,6 +203,7 @@ final class GameModel: ObservableObject {
     /// 첫 행동(.ready→.playing)에서 타이머가 시작된다.
     func startSeeded(seed: UInt64) {
         stopTimer()
+        isSolo = true
         elapsed = 0
         self.seed = seed
         buildEmptyGrid()        // 지뢰·오픈 없음 — 첫 클릭 때 배치
@@ -210,6 +215,7 @@ final class GameModel: ObservableObject {
     /// (난이도는 호출 전에 양쪽이 동일하게 맞춰 둔다)
     func startSeededGame(seed: UInt64, safeR: Int, safeC: Int, rule: RaceRule = .speed, shared: Bool = false) {
         stopTimer()
+        isSolo = false
         elapsed = 0
         self.rule = rule
         self.shared = shared
@@ -456,6 +462,7 @@ final class GameModel: ObservableObject {
         stopTimer()
         guard rule == .speed else { return }
         recordWin()
+        if isSolo { onSoloWin?(difficulty, elapsed) }   // 솔로 클리어만 랭킹에 기록
         for r in 0..<rows {
             for c in 0..<cols where grid[r][c].isMine {
                 grid[r][c].isFlagged = true

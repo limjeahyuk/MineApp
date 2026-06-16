@@ -51,6 +51,9 @@ struct ContentView: View {
             .onAppear {
                 guard !didStart else { return }
                 didStart = true
+                game.onSoloWin = { diff, time in
+                    RankingStore.shared.recordSolo(difficulty: diff, timeSec: time)
+                }
                 game.startSolo(difficulty: initialDifficulty)
             }
     }
