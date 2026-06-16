@@ -1,0 +1,104 @@
+import Foundation
+
+// 실제 Firestore에 붙어 방 코드 매칭 + 실시간 동기화를 검증하는 통합 테스트.
+// `--matchtest` 인자로 실행하면 RootView가 떠서 한 번 돌리고 종료한다.
+// SDK가 없는 빌드에서는 통째로 비활성화된다.
+#if canImport(FirebaseFirestore)
+
+@MainActor
+enum MatchSelfTest {
+    /// 호스트/게스트 두 인스턴스로 실제 매칭 라운드트립을 검증한다.
+    static func run() async {
+        NSLog("MATCHTEST: ── 시작 ──")
+        let host = FirebaseMatchService()
+        let guest = FirebaseMatchService()
+
+        // 1) 호스트가 방을 만들고 코드를 발급
+        var code: String?
+        host.onRoomCode = { c in
+            code = c
+            NSLog("MATCHTEST: 방 코드 발급 = \(c)")
+        }
+        let hostTask = Task { try await host.createRoom(difficulty: .beginner, rule: .score) }
+
+        // 코드가 나올 때까지 대기(최대 ~10s)
+        for _ in 0..<100 where code == nil { try? await Task.sleep(nanoseconds: 100_000_000) }
+        guard let roomCode = code else {
+            finish("FAIL — 코드 발급 실패(방 생성/네트워크 확인)")
+            return
+        }
+
+        do {
+            // 호스트의 방 생성(setData)이 서버에 자리잡을 시간을 준다(실제 앱은 코드 입력 시간차로 자연 확보).
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            // 2) 게스트가 코드로 참가
+            let guestInfo = try await guest.joinRoom(code: roomCode)
+            let hostInfo = try await hostTask.value
+            NSLog("MATCHTEST: 매칭 성사 — host.seed=\(hostInfo.seed), guest.seed=\(guestInfo.seed)")
+            NSLog("MATCHTEST: 규칙 — host.rule=\(hostInfo.rule.rawValue), guest.rule=\(guestInfo.rule.rawValue)")
+
+            guard hostInfo.seed == guestInfo.seed else {
+                finish("FAIL — 시드 불일치(양쪽 보드가 달라짐)")
+                return
+            }
+            guard hostInfo.rule == .score && guestInfo.rule == .score else {
+                finish("FAIL — 규칙 동기화 실패(지뢰 사냥이 전달 안 됨)")
+                return
+            }
+            NSLog("MATCHTEST: ✓ 시드·규칙 일치 — 양쪽 동일 보드 + 지뢰 사냥 모드")
+
+            // 3) 실시간 진행률·점수 동기화: 게스트가 보고 → 호스트가 수신하는지
+            host.beginRace()
+            guest.beginRace()
+            var seenProgress: Double = -1
+            var seenScore = -1
+            host.onOpponent = { status in
+                seenProgress = status.progress
+                seenScore = status.score
+                NSLog("MATCHTEST: host가 받은 상대 진행률=\(status.progress), 점수=\(status.score), phase=\(status.phase)")
+            }
+            try? await Task.sleep(nanoseconds: 300_000_000)   // 리스너 등록 여유
+            guest.report(progress: 0.5, phase: .playing, elapsed: 7, score: 5)
+
+            for _ in 0..<100 where seenScore < 5 { try? await Task.sleep(nanoseconds: 100_000_000) }
+            guard seenProgress >= 0.49 && seenScore == 5 else {
+                finish("FAIL — 동기화 미수신(진행률=\(seenProgress), 점수=\(seenScore))")
+                return
+            }
+            NSLog("MATCHTEST: ✓ 실시간 동기화 OK (진행률 0.5 + 점수 5 수신)")
+
+            // 4) 공유 보드: 게스트가 칸을 열고 깃발을 꽂으면 호스트가 같은 한 판으로 본다.
+            var hostBoard = SharedBoardState()
+            host.onRemoteBoard = { b in
+                hostBoard = b
+                NSLog("MATCHTEST: host 공유보드 수신 — revealed=\(b.revealed.sorted()), oppFlags=\(b.oppFlags.sorted())")
+            }
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            guest.pushReveal([3, 4, 5], exploded: [])
+            guest.pushFlag(10, set: true)
+
+            for _ in 0..<100 where !(hostBoard.revealed.contains(5) && hostBoard.oppFlags.contains(10)) {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+            if hostBoard.revealed.contains(5) && hostBoard.oppFlags.contains(10) {
+                NSLog("MATCHTEST: ✓ 공유 보드 OK (게스트 열기·깃발이 호스트 화면에 반영, 상대 색으로)")
+                finish("PASS — 방 코드 매칭 + 보드/규칙 일치 + 진행률·점수 + 실시간 공유 보드 모두 정상")
+            } else {
+                finish("FAIL — 공유 보드 미동기화(revealed=\(hostBoard.revealed.sorted()), oppFlags=\(hostBoard.oppFlags.sorted()))")
+            }
+        } catch {
+            finish("FAIL — \(error.localizedDescription) [\(error)]")
+        }
+
+        host.leave()
+        guest.leave()
+    }
+
+    private static func finish(_ message: String) {
+        NSLog("MATCHTEST: 결과 → \(message)")
+        NSLog("MATCHTEST: ── 종료 ──")
+        exit(0)
+    }
+}
+
+#endif

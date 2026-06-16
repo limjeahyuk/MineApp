@@ -7,19 +7,34 @@ import Foundation
 #if canImport(FirebaseFirestore)
 import FirebaseFirestore
 
+// 공유 보드(지뢰 대결)는 지연이 중요해 Realtime Database로 동기화한다(있을 때).
+// SDK가 없으면 자동으로 Firestore 폴백(아래 #else 경로)이 쓰인다.
+#if canImport(FirebaseDatabase)
+import FirebaseDatabase
+#endif
+
 /// Firestore 기반 실시간 매치메이킹 + 레이스 동기화.
 /// `matches` 컬렉션의 대기열에서 같은 난이도 상대를 찾아 매칭하고,
 /// 매치 문서의 players 맵으로 진행률/결과를 주고받는다.
 @MainActor
 final class FirebaseMatchService: MatchService {
     var onOpponent: ((OpponentStatus) -> Void)?
+    var onRoomCode: ((String) -> Void)?
+    var onRemoteBoard: ((SharedBoardState) -> Void)?
 
-    private let db = Firestore.firestore()
+    // 콘솔에서 만든 데이터베이스 ID가 "(default)"가 아니라 "mineappdatabase"이므로 명시한다.
+    private let db = Firestore.firestore(database: "mineappdatabase")
     private let myId = UUID().uuidString
     private let myName = FirebaseMatchService.randomName()
     private var matchRef: DocumentReference?
     private var opponentId: String?
     private var listener: ListenerRegistration?
+
+    #if canImport(FirebaseDatabase)
+    // 공유 보드 전용 RTDB 노드: boards/<matchId>
+    private var boardRef: DatabaseReference?
+    private var boardHandle: DatabaseHandle?
+    #endif
 
     // MARK: - 매칭
 
@@ -32,83 +47,112 @@ final class FirebaseMatchService: MatchService {
             .getDocuments()
 
         for doc in waiting.documents {
-            if let info = try await claim(doc.reference) {
+            if let info = try await claim(doc) {
                 return info
             }
         }
 
-        // 2) 점유할 매치가 없으면 새로 만들고 상대 입장을 기다린다
-        return try await hostAndWait(difficulty: difficulty)
+        // 2) 점유할 매치가 없으면 새로 만들고 상대 입장을 기다린다 (자동 매칭은 스피드 규칙)
+        return try await hostAndWait(difficulty: difficulty, roomCode: nil, rule: .speed)
     }
 
-    /// 대기 매치를 트랜잭션으로 점유한다. 다른 사람이 먼저 잡았으면 nil.
-    private func claim(_ ref: DocumentReference) async throws -> MatchInfo? {
-        let result = try await db.runTransaction { txn, errorPtr -> Any? in
-            do {
-                let snap = try txn.getDocument(ref)
-                guard snap.get("status") as? String == "waiting",
-                      let hostId = snap.get("hostId") as? String, hostId != self.myId
-                else { return nil }
+    // MARK: - 방 코드(친구 초대)
 
-                txn.updateData([
-                    "status": "active",
-                    "guestId": self.myId,
-                    "players.\(self.myId)": ["name": self.myName, "progress": 0, "phase": "playing", "elapsed": 0]
-                ], forDocument: ref)
+    /// 방을 만들고 코드를 발급(onRoomCode)한 뒤, 코드로 들어온 상대를 기다린다.
+    func createRoom(difficulty: Difficulty, rule: RaceRule) async throws -> MatchInfo {
+        // 코드는 네트워크 왕복 전에 즉시 발급해 화면에 띄운다.
+        // (예전엔 사전 중복검사 쿼리를 먼저 돌렸는데, 명명된 DB에서 그 읽기가 느리거나 멈추면
+        //  코드가 아예 안 떠서 "상대 대기"만 도는 문제가 있었다. 사전 검사를 없앤다.)
+        // 6자리(혼동 글자 제외 30종) 코드라 동시 대기방 충돌 확률은 무시할 수준이고,
+        // 설령 겹쳐도 참가자가 먼저 비어 있는 방을 점유하므로 안전하다.
+        let code = RoomCode.generate()
+        onRoomCode?(code)
+        return try await hostAndWait(difficulty: difficulty, roomCode: code, rule: rule)
+    }
 
-                let players = snap.get("players") as? [String: Any]
-                let hostName = (players?[hostId] as? [String: Any])?["name"] as? String ?? "상대"
-                return [
-                    "seed": snap.get("seed") ?? 0,
-                    "difficulty": snap.get("difficulty") ?? "",
-                    "safeR": snap.get("safeR") ?? 0,
-                    "safeC": snap.get("safeC") ?? 0,
-                    "hostId": hostId,
-                    "hostName": hostName
-                ]
-            } catch {
-                errorPtr?.pointee = error as NSError
-                return nil
+    /// 코드로 대기 중인 방을 찾아 점유한다.
+    func joinRoom(code: String) async throws -> MatchInfo {
+        let normalized = RoomCode.normalize(code)
+        // roomCode 단일 필드로만 조회한다(복합 쿼리는 명명된 DB에서 종종 0건을 돌려줘 방을 못 찾았다).
+        // status="waiting" 여부는 claim()이 어차피 검사하므로 거기에 맡긴다.
+        // 방 만들기 직후 문서 전파가 늦을 수 있어 몇 번 재시도한다.
+        var sawRoom = false
+        for attempt in 0..<4 {
+            let found = try await db.collection("matches")
+                .whereField("roomCode", isEqualTo: normalized)
+                .limit(to: 8)
+                .getDocuments()
+            NSLog("DBG: joinRoom 시도 \(attempt + 1) — 방 수=\(found.documents.count)")
+            if !found.documents.isEmpty { sawRoom = true }
+            for doc in found.documents {
+                if let info = try await claim(doc) { return info }
             }
+            if attempt < 3 { try? await Task.sleep(nanoseconds: 700_000_000) }
         }
+        // 방을 끝내 못 봤으면 코드 오류, 봤지만 점유 못 했으면 이미 찬 방.
+        throw sawRoom ? MatchError.roomFull : MatchError.roomNotFound
+    }
 
-        guard let data = result as? [String: Any],
-              let seedNum = data["seed"] as? NSNumber,
-              let diffRaw = data["difficulty"] as? String,
+    /// 대기 매치를 점유한다. 다른 사람이 먼저 잡았으면 nil.
+    /// 명명된 DB에서 단일 `getDocument`/`runTransaction`이 오작동(문서를 못 읽음)하므로,
+    /// **쿼리가 이미 가져온 스냅샷 데이터**를 그대로 쓰고 쓰기(updateData, 정상)로만 점유한다.
+    private func claim(_ doc: QueryDocumentSnapshot) async throws -> MatchInfo? {
+        let status = doc.get("status") as? String
+        guard status == "waiting",
+              let hostId = doc.get("hostId") as? String, hostId != myId,
+              let seedNum = doc.get("seed") as? NSNumber,
+              let diffRaw = doc.get("difficulty") as? String,
               let difficulty = Difficulty(rawValue: diffRaw),
-              let safeR = (data["safeR"] as? NSNumber)?.intValue,
-              let safeC = (data["safeC"] as? NSNumber)?.intValue,
-              let hostId = data["hostId"] as? String
+              let safeR = (doc.get("safeR") as? NSNumber)?.intValue,
+              let safeC = (doc.get("safeC") as? NSNumber)?.intValue
         else { return nil }
+
+        // self.db 기준으로 레퍼런스를 재구성(쓰기는 명명된 DB에서 정상 동작)
+        let ref = db.collection("matches").document(doc.documentID)
+        NSLog("DBG: claim updateData 시작 (active)")
+        try await ref.updateData([
+            "status": "active",
+            "guestId": myId,
+            "players.\(myId)": ["name": myName, "progress": 0, "phase": "playing", "elapsed": 0, "score": 0]
+        ])
+        NSLog("DBG: claim updateData 완료")
 
         matchRef = ref
         opponentId = hostId
+        let players = doc.get("players") as? [String: Any]
+        let hostName = (players?[hostId] as? [String: Any])?["name"] as? String ?? "상대"
+        let rule = RaceRule(rawValue: doc.get("rule") as? String ?? "speed") ?? .speed
         return MatchInfo(seed: UInt64(bitPattern: seedNum.int64Value),
                          difficulty: difficulty, safeR: safeR, safeC: safeC,
-                         opponentName: data["hostName"] as? String ?? "상대")
+                         opponentName: hostName, rule: rule)
     }
 
     /// 새 매치를 만들고(status=waiting) 상대(guest)가 들어올 때까지 대기한다.
-    private func hostAndWait(difficulty: Difficulty) async throws -> MatchInfo {
+    /// roomCode가 있으면 코드 기반(친구 초대) 방, nil이면 자동 대기열 방.
+    private func hostAndWait(difficulty: Difficulty, roomCode: String?, rule: RaceRule) async throws -> MatchInfo {
         let seed = Int64.random(in: 0...Int64.max)
         let safeR = difficulty.rows / 2
         let safeC = difficulty.cols / 2
         let ref = db.collection("matches").document()
         matchRef = ref
 
-        try await ref.setData([
+        var data: [String: Any] = [
             "status": "waiting",
             "difficulty": difficulty.rawValue,
             "seed": seed,
             "safeR": safeR,
             "safeC": safeC,
+            "rule": rule.rawValue,
             "hostId": myId,
             "createdAt": FieldValue.serverTimestamp(),
-            "players": [myId: ["name": myName, "progress": 0, "phase": "playing", "elapsed": 0]]
-        ])
+            "players": [myId: ["name": myName, "progress": 0, "phase": "playing", "elapsed": 0, "score": 0]]
+        ]
+        if let roomCode { data["roomCode"] = roomCode }
+        try await ref.setData(data)
 
-        // 상대가 들어와 status=active 가 될 때까지 스냅샷 리스너로 대기
-        let guestId: String = try await withCheckedThrowingContinuation { cont in
+        // 상대가 들어와 status=active 가 될 때까지 스냅샷 리스너로 대기.
+        // 상대 id·이름을 리스너 스냅샷에서 바로 얻는다(명명된 DB 단일 getDocument 회피).
+        let (guestId, oppName): (String, String) = try await withCheckedThrowingContinuation { cont in
             var resumed = false
             let reg = ref.addSnapshotListener { snap, err in
                 if let err {
@@ -119,20 +163,18 @@ final class FirebaseMatchService: MatchService {
                       snap.get("status") as? String == "active",
                       let gid = snap.get("guestId") as? String
                 else { return }
-                if !resumed { resumed = true; cont.resume(returning: gid) }
+                let players = snap.get("players") as? [String: Any]
+                let name = (players?[gid] as? [String: Any])?["name"] as? String ?? "상대"
+                if !resumed { resumed = true; cont.resume(returning: (gid, name)) }
             }
             self.listener = reg
         }
         listener?.remove(); listener = nil
         opponentId = guestId
 
-        let snap = try await ref.getDocument()
-        let players = snap.get("players") as? [String: Any]
-        let oppName = (players?[guestId] as? [String: Any])?["name"] as? String ?? "상대"
-
         return MatchInfo(seed: UInt64(bitPattern: seed),
                          difficulty: difficulty, safeR: safeR, safeC: safeC,
-                         opponentName: oppName)
+                         opponentName: oppName, rule: rule)
     }
 
     // MARK: - 레이스 동기화
@@ -141,33 +183,129 @@ final class FirebaseMatchService: MatchService {
         guard let ref = matchRef else { return }
         listener?.remove()
         listener = ref.addSnapshotListener { [weak self] snap, _ in
-            guard let self,
-                  let snap, snap.exists,
-                  let oppId = self.opponentId,
-                  let players = snap.get("players") as? [String: Any],
-                  let opp = players[oppId] as? [String: Any]
-            else { return }
+            guard let self, let snap, snap.exists else { return }
 
-            let status = OpponentStatus(
-                progress: (opp["progress"] as? NSNumber)?.doubleValue ?? 0,
-                phase: RacerPhase(key: opp["phase"] as? String),
-                elapsed: (opp["elapsed"] as? NSNumber)?.intValue ?? 0
-            )
-            self.onOpponent?(status)
+            // 상대 진행/점수(진행바·존재 표시용) — 지연에 둔감해 Firestore로 충분.
+            if let oppId = self.opponentId,
+               let players = snap.get("players") as? [String: Any],
+               let opp = players[oppId] as? [String: Any] {
+                let status = OpponentStatus(
+                    progress: (opp["progress"] as? NSNumber)?.doubleValue ?? 0,
+                    phase: RacerPhase(key: opp["phase"] as? String),
+                    elapsed: (opp["elapsed"] as? NSNumber)?.intValue ?? 0,
+                    score: (opp["score"] as? NSNumber)?.intValue ?? 0
+                )
+                self.onOpponent?(status)
+            }
+
+            #if !canImport(FirebaseDatabase)
+            // RTDB가 없을 때만 Firestore에서 공유 보드를 읽는다(폴백).
+            self.emitBoardFromFirestore(snap)
+            #endif
         }
+
+        #if canImport(FirebaseDatabase)
+        observeBoardRTDB()
+        #endif
     }
 
-    func report(progress: Double, phase: RacerPhase, elapsed: Int) {
+    #if !canImport(FirebaseDatabase)
+    /// Firestore 문서에서 공유 보드 상태를 파싱해 전달(폴백 경로).
+    private func emitBoardFromFirestore(_ snap: DocumentSnapshot) {
+        guard let onBoard = onRemoteBoard else { return }
+        var board = SharedBoardState()
+        board.revealed = (snap.get("revealed") as? [Int]) ?? []
+        board.exploded = (snap.get("exploded") as? [Int]) ?? []
+        if let flags = snap.get("flags") as? [String: String] {
+            for (key, owner) in flags {
+                guard let idx = Int(key) else { continue }
+                if owner == myId { board.myFlags.append(idx) } else { board.oppFlags.append(idx) }
+            }
+        }
+        onBoard(board)
+    }
+    #endif
+
+    #if canImport(FirebaseDatabase)
+    private var boardNode: DatabaseReference? {
+        guard let id = matchRef?.documentID else { return nil }
+        if let ref = boardRef { return ref }
+        boardRef = Database.database().reference().child("boards").child(id)
+        return boardRef
+    }
+
+    /// RTDB의 공유 보드 노드를 구독해 변경 시 SharedBoardState로 전달(빠른 실시간 경로).
+    private func observeBoardRTDB() {
+        guard let node = boardNode else { return }
+        if let h = boardHandle { node.removeObserver(withHandle: h) }
+        boardHandle = node.observe(.value) { [weak self] snap in
+            guard let self, let onBoard = self.onRemoteBoard else { return }
+            var board = SharedBoardState()
+            if let reveal = snap.childSnapshot(forPath: "reveal").value as? [String: Any] {
+                board.revealed = reveal.keys.compactMap { Int($0) }
+            }
+            if let exploded = snap.childSnapshot(forPath: "exploded").value as? [String: Any] {
+                board.exploded = exploded.keys.compactMap { Int($0) }
+            }
+            if let flags = snap.childSnapshot(forPath: "flags").value as? [String: Any] {
+                for (key, owner) in flags {
+                    guard let idx = Int(key) else { continue }
+                    if (owner as? String) == self.myId { board.myFlags.append(idx) }
+                    else { board.oppFlags.append(idx) }
+                }
+            }
+            onBoard(board)
+        }
+    }
+    #endif
+
+    func report(progress: Double, phase: RacerPhase, elapsed: Int, score: Int) {
         guard let ref = matchRef else { return }
         ref.updateData([
             "players.\(myId).progress": progress,
             "players.\(myId).phase": phase.key,
-            "players.\(myId).elapsed": elapsed
+            "players.\(myId).elapsed": elapsed,
+            "players.\(myId).score": score
         ])
+    }
+
+    // MARK: - 지뢰 대결(공유 보드) 동기화
+
+    /// 내가 연 칸들을 공유한다. RTDB가 있으면 빠른 경로, 없으면 Firestore 폴백.
+    func pushReveal(_ safe: [Int], exploded: [Int]) {
+        guard !safe.isEmpty || !exploded.isEmpty else { return }
+        #if canImport(FirebaseDatabase)
+        guard let node = boardNode else { return }
+        var updates: [String: Any] = [:]
+        for idx in safe { updates["reveal/\(idx)"] = true }
+        for idx in exploded { updates["exploded/\(idx)"] = true }
+        node.updateChildValues(updates)
+        #else
+        guard let ref = matchRef else { return }
+        var data: [String: Any] = [:]
+        if !safe.isEmpty { data["revealed"] = FieldValue.arrayUnion(safe) }
+        if !exploded.isEmpty { data["exploded"] = FieldValue.arrayUnion(exploded) }
+        ref.updateData(data)
+        #endif
+    }
+
+    /// 내 깃발을 꽂거나(내 id로 점유) 뺀다(삭제). RTDB 우선, 없으면 Firestore.
+    func pushFlag(_ index: Int, set: Bool) {
+        #if canImport(FirebaseDatabase)
+        guard let node = boardNode else { return }
+        node.child("flags").child("\(index)").setValue(set ? myId : nil)
+        #else
+        guard let ref = matchRef else { return }
+        ref.updateData(["flags.\(index)": set ? myId : FieldValue.delete()])
+        #endif
     }
 
     func leave() {
         listener?.remove(); listener = nil
+        #if canImport(FirebaseDatabase)
+        if let node = boardRef, let h = boardHandle { node.removeObserver(withHandle: h) }
+        boardHandle = nil; boardRef = nil
+        #endif
         if let ref = matchRef {
             ref.updateData(["players.\(myId).phase": "left"])
         }

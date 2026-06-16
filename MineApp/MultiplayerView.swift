@@ -1,26 +1,28 @@
 import SwiftUI
+import UIKit
 
 /// 멀티플레이(레이스) 전체 화면: 상대 검색 → 레이스 → 결과
 struct MultiplayerView: View {
     @StateObject private var vm: RaceViewModel
-    @State private var flagMode = false
-    let difficulty: Difficulty
+    // 대전은 시작 시 첫 칸이 이미 열려 있으므로 깃발 모드를 기본값으로 둔다.
+    @State private var flagMode = true
+    let mode: RaceMode
     let onClose: () -> Void
 
     private let appBackground = Color(red: 0.07, green: 0.08, blue: 0.10)
     private let meColor = Color(red: 0.20, green: 0.55, blue: 0.95)
     private let oppColor = Color(red: 0.95, green: 0.45, blue: 0.30)
 
-    init(difficulty: Difficulty, onClose: @escaping () -> Void) {
-        self.difficulty = difficulty
+    init(mode: RaceMode, onClose: @escaping () -> Void) {
+        self.mode = mode
         self.onClose = onClose
-        _vm = StateObject(wrappedValue: RaceViewModel(service: Self.makeService()))
+        _vm = StateObject(wrappedValue: RaceViewModel(service: Self.makeService(for: mode)))
     }
 
-    /// Firebase SDK가 추가되면 실제 온라인 매칭, 없으면 오프라인 목 상대.
-    private static func makeService() -> MatchService {
+    /// 봇전이거나 Firebase SDK가 없으면 오프라인 목 상대, 그 외에는 실제 온라인 매칭.
+    private static func makeService(for mode: RaceMode) -> MatchService {
         #if canImport(FirebaseFirestore)
-        return FirebaseMatchService()
+        return mode.isBot ? MockMatchService() : FirebaseMatchService()
         #else
         return MockMatchService()
         #endif
@@ -40,26 +42,113 @@ struct MultiplayerView: View {
                     .transition(.opacity)
             }
         }
-        .onAppear { vm.start(difficulty: difficulty) }
+        .onAppear { vm.start(mode) }
         .onDisappear { vm.leave() }
+        // 코드로 참가는 매칭 전 난이도를 모르므로, 매칭되면 보드 방향을 맞춘다.
+        .onChange(of: vm.match?.difficulty) { _, diff in
+            if let diff { setAppOrientation(diff.prefersLandscape ? .landscapeRight : .portrait) }
+        }
     }
 
     // MARK: 상대 검색 중
 
+    @ViewBuilder
     private var searchingView: some View {
-        VStack(spacing: 20) {
-            Spacer()
-            ProgressView().scaleEffect(1.6).tint(.white)
-            Text("상대를 찾는 중…")
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundColor(.white)
-            Text("같은 보드로 동시에 겨루는 레이스")
+        if let failure = vm.failure {
+            matchFailedView(failure)
+        } else {
+            VStack(spacing: 20) {
+                Spacer()
+                ProgressView().scaleEffect(1.6).tint(.white)
+                Text(searchingTitle)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundColor(.white)
+
+                if case .host = mode {
+                    roomCodeBlock
+                } else {
+                    Text("같은 보드로 동시에 겨루는 레이스")
+                        .font(.system(size: 13))
+                        .foregroundColor(Color(white: 0.55))
+                }
+
+                Spacer()
+                Button("취소", action: onClose)
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundColor(Color(white: 0.6))
+                    .padding(.bottom, 24)
+            }
+        }
+    }
+
+    private var searchingTitle: String {
+        switch mode {
+        case .bot:   return "봇과 매칭 중…"
+        case .host:  return "상대 입장을 기다리는 중…"
+        case .join:  return "방에 입장 중…"
+        case .quick: return "상대를 찾는 중…"
+        }
+    }
+
+    /// 방 코드 표시 + 공유 — 친구에게 코드를 불러주면 [코드로 참가]로 들어온다.
+    @ViewBuilder
+    private var roomCodeBlock: some View {
+        if let code = vm.roomCode {
+            VStack(spacing: 10) {
+                Text("방 코드")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(Color(white: 0.5))
+                Text(code)
+                    .font(.system(size: 34, weight: .heavy, design: .monospaced))
+                    .tracking(6)
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 22).padding(.vertical, 12)
+                    .background(RoundedRectangle(cornerRadius: 14).fill(Color(white: 0.16)))
+                HStack(spacing: 10) {
+                    Button {
+                        UIPasteboard.general.string = code
+                        Haptics.tap()
+                    } label: {
+                        Label("복사", systemImage: "doc.on.doc")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(.white)
+                    }
+                    ShareLink(item: "지뢰찾기 대전에 들어와요! 방 코드: \(code)") {
+                        Label("공유", systemImage: "square.and.arrow.up")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(.white)
+                    }
+                }
+                .padding(.top, 2)
+                Text("친구가 이 코드를 입력하면 대결이 시작돼요")
+                    .font(.system(size: 12))
+                    .foregroundColor(Color(white: 0.5))
+                    .padding(.top, 2)
+            }
+        } else {
+            Text("방을 만드는 중…")
                 .font(.system(size: 13))
                 .foregroundColor(Color(white: 0.55))
+        }
+    }
+
+    private func matchFailedView(_ error: MatchError) -> some View {
+        VStack(spacing: 16) {
             Spacer()
-            Button("취소", action: onClose)
-                .font(.system(size: 16, weight: .medium))
-                .foregroundColor(Color(white: 0.6))
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 40))
+                .foregroundColor(Color(red: 0.95, green: 0.45, blue: 0.30))
+            Text(error.errorDescription ?? "매칭에 실패했어요")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundColor(.white)
+                .multilineTextAlignment(.center)
+            Spacer()
+            Button("돌아가기", action: onClose)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundColor(.white)
+                .frame(maxWidth: .infinity).frame(height: 50)
+                .background(RoundedRectangle(cornerRadius: 12).fill(meColor))
+                .padding(.horizontal, 36)
                 .padding(.bottom, 24)
         }
     }
@@ -89,12 +178,16 @@ struct MultiplayerView: View {
                 Spacer()
                 flagToggle
             }
-            progressRow(label: "나", value: vm.myProgress, color: meColor)
-            progressRow(label: vm.match?.opponentName ?? "상대", value: vm.opponent.progress, color: oppColor)
+            progressRow(label: "나", value: vm.myProgress, score: vm.myScore, color: meColor)
+            progressRow(label: vm.match?.opponentName ?? "상대", value: vm.opponent.progress,
+                        score: vm.opponentScore, color: oppColor)
         }
     }
 
-    private func progressRow(label: String, value: Double, color: Color) -> some View {
+    /// 지뢰 사냥 모드 여부 (점수 표시 분기)
+    private var isScoreMode: Bool { vm.match?.rule == .score }
+
+    private func progressRow(label: String, value: Double, score: Int, color: Color) -> some View {
         HStack(spacing: 8) {
             Text(label)
                 .font(.system(size: 12, weight: .semibold))
@@ -109,6 +202,13 @@ struct MultiplayerView: View {
                 }
             }
             .frame(height: 10)
+            if isScoreMode {
+                Text("\(score)")
+                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                    .foregroundColor(color)
+                    .frame(width: 34, alignment: .trailing)
+                    .monospacedDigit()
+            }
         }
     }
 
@@ -141,20 +241,49 @@ struct MultiplayerView: View {
 
     // MARK: 결과
 
+    private func resultSubtitle(_ result: RaceResult) -> String {
+        if isScoreMode {
+            let me = vm.myScore, opp = vm.opponentScore
+            switch result {
+            case .win:  return "지뢰를 더 많이 찾았어요 (\(me) : \(opp))"
+            case .lose: return "상대가 더 많이 찾았어요 (\(me) : \(opp))"
+            case .draw: return "같은 수를 찾았어요 (\(me) : \(opp))"
+            }
+        }
+        return result == .win ? "상대보다 먼저 클리어했어요" : "상대가 먼저 끝냈어요"
+    }
+
+    private func resultEmoji(_ result: RaceResult) -> String {
+        switch result {
+        case .win:  return "🏆"
+        case .lose: return "💥"
+        case .draw: return "🤝"
+        }
+    }
+
+    private func resultTitle(_ result: RaceResult) -> String {
+        switch result {
+        case .win:  return "승리!"
+        case .lose: return "패배"
+        case .draw: return "무승부"
+        }
+    }
+
     private func resultOverlay(_ result: RaceResult) -> some View {
         ZStack {
             Color.black.opacity(0.6).ignoresSafeArea()
             VStack(spacing: 12) {
-                Text(result == .win ? "🏆" : "💥").font(.system(size: 54))
-                Text(result == .win ? "승리!" : "패배")
+                Text(resultEmoji(result)).font(.system(size: 54))
+                Text(resultTitle(result))
                     .font(.system(size: 24, weight: .bold))
                     .foregroundColor(.white)
-                Text(result == .win ? "상대보다 먼저 클리어했어요" : "상대가 먼저 끝냈어요")
+                Text(resultSubtitle(result))
                     .font(.system(size: 14))
                     .foregroundColor(Color(white: 0.6))
+                    .multilineTextAlignment(.center)
 
                 Button {
-                    vm.rematch(difficulty: difficulty)
+                    vm.rematch()
                 } label: {
                     Text("다시 매칭")
                         .font(.system(size: 17, weight: .semibold))

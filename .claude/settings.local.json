@@ -14,7 +14,29 @@
       "Bash(xcodebuild -scheme MineApp -configuration Debug -destination 'generic/platform=iOS Simulator' build)",
       "Bash(xcrun simctl *)",
       "Bash(xcodebuild -list -project MineApp.xcodeproj)",
-      "Bash(xcodebuild build *)"
+      "Bash(xcodebuild build *)",
+      "Bash(xcodebuild -project MineApp.xcodeproj -scheme MineApp -destination 'platform=iOS Simulator,name=iPhone 16' build)",
+      "Bash(xcodebuild -scheme MineApp -destination 'platform=iOS Simulator,name=iPhone 15' -derivedDataPath /tmp/mineapp_dd build)",
+      "Bash(xcodebuild -scheme MineApp -destination 'platform=iOS Simulator,name=iPhone 16,OS=18.3.1' -derivedDataPath /tmp/mineapp_dd build)",
+      "Bash(/usr/libexec/PlistBuddy -c \"Print CFBundleIdentifier\" /tmp/mineapp_dd/Build/Products/Debug-iphonesimulator/MineApp.app/Info.plist)",
+      "Bash(xcodebuild -project MineApp.xcodeproj -scheme MineApp -destination 'platform=iOS Simulator,name=iPhone 16' -configuration Debug build)",
+      "Bash(xcrun devicectl *)",
+      "Bash(xcrun xctrace *)",
+      "Bash(xcodebuild -scheme MineApp -configuration Debug -destination 'platform=iOS Simulator,name=iPhone 16' -derivedDataPath build/DerivedData build)",
+      "Bash(chmod +x scripts/two-sim-test.sh)",
+      "Bash(./scripts/two-sim-test.sh --no-build)",
+      "Bash(cd /Users/insplanet/.claude/projects/-Users-insplanet-Develop-Claude-MineApp/memory/)",
+      "Bash(cat MEMORY.md)",
+      "Bash(curl -s 'https://firestore.googleapis.com/v1/projects/mineapp-aabc8/databases/mineappdatabase/documents/matches?pageSize=300&key=AIzaSyCmNjKascwP-OxFi2aYkoFBpGw6cYsdtzU')",
+      "Bash(python3 -)",
+      "Bash(KEY=\"AIzaSyCmNjKascwP-OxFi2aYkoFBpGw6cYsdtzU\" *)",
+      "Bash(./scripts/two-sim-test.sh)",
+      "Bash(curl -s -o /dev/null -w \"firestore.googleapis.com HTTP=%{http_code}  time=%{time_total}s\\\\n\" https://firestore.googleapis.com --max-time 8)",
+      "Bash(curl -s -o /dev/null -w \"google.com HTTP=%{http_code}\\\\n\" https://www.google.com --max-time 8)",
+      "Bash(killall -9 com.apple.CoreSimulator.CoreSimulatorService)",
+      "Bash(route -n get -inet6 default)",
+      "Bash(route -n get default)",
+      "Bash(osascript -e 'quit app \"Simulator\"')"
     ]
   }
 }

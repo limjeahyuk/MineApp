@@ -1,8 +1,8 @@
 import SwiftUI
 import UIKit
-#if canImport(FirebaseCore)
+
 import FirebaseCore
-#endif
+
 
 /// 화면 방향 제어용 — ContentView가 난이도에 따라 orientationLock을 갱신한다.
 /// (최고급은 가로, 그 외는 세로)
@@ -11,6 +11,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
         AppDelegate.orientationLock
+    }
+    
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey : Any]? = nil) -> Bool {
+        FirebaseApp.configure()
+        return true
     }
 }
 
@@ -35,15 +40,21 @@ struct MineAppApp: App {
         if CommandLine.arguments.contains("--selftest") {
             MainActor.assumeIsolated { SelfTest.run() }   // 검증 후 exit()
         }
-        #if canImport(FirebaseCore)
-        FirebaseApp.configure()   // GoogleService-Info.plist 필요 (셋업 후 자동 활성화)
-        #endif
+        // FirebaseApp.configure()는 AppDelegate.didFinishLaunchingWithOptions에서 한 번만 호출한다.
     }
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .preferredColorScheme(.dark)   // 전체 다크 테마 강제
+                .task {
+                    // 실제 Firestore 매칭 통합 테스트 (Firebase 설정 이후 실행)
+                    #if canImport(FirebaseFirestore)
+                    if CommandLine.arguments.contains("--matchtest") {
+                        await MatchSelfTest.run()
+                    }
+                    #endif
+                }
         }
     }
 }

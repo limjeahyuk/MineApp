@@ -13,6 +13,9 @@ xcuserdata/
 .build/
 .swiftpm/
 
+# Firebase (앱 식별 정보 — 커밋 금지)
+GoogleService-Info.plist
+
 # Misc
 *.hmap
 *.ipa

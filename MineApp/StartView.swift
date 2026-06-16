@@ -3,20 +3,28 @@ import SwiftUI
 /// 홈에서 시작할 수 있는 게임 종류 (난이도 포함)
 enum GameLaunch: Identifiable {
     case solo(Difficulty)
-    case versus(Difficulty)
-    case multiplayer(Difficulty)
+    case quickRace(Difficulty)               // 자동 대기열 매칭
+    case bot(Difficulty)                     // 봇과 레이스
+    case hostRoom(Difficulty, RaceRule)      // 방 만들기(코드 발급, 규칙 선택)
+    case joinRoom(code: String)              // 코드로 참가
 
     var id: String {
         switch self {
-        case .solo(let d):        return "solo-\(d.rawValue)"
-        case .versus(let d):      return "versus-\(d.rawValue)"
-        case .multiplayer(let d): return "multi-\(d.rawValue)"
+        case .solo(let d):         return "solo-\(d.rawValue)"
+        case .quickRace(let d):    return "quick-\(d.rawValue)"
+        case .bot(let d):          return "bot-\(d.rawValue)"
+        case .hostRoom(let d, let r): return "host-\(d.rawValue)-\(r.rawValue)"
+        case .joinRoom(let c):     return "join-\(c)"
         }
     }
 
-    var difficulty: Difficulty {
+    /// 시작 시 가로 화면이 필요한지(참가는 매칭 전이라 세로로 시작 후 보정).
+    var prefersLandscape: Bool {
         switch self {
-        case .solo(let d), .versus(let d), .multiplayer(let d): return d
+        case .solo(let d), .quickRace(let d), .bot(let d), .hostRoom(let d, _):
+            return d.prefersLandscape
+        case .joinRoom:
+            return false
         }
     }
 }
@@ -41,17 +49,21 @@ struct RootView: View {
     private func gameView(for launch: GameLaunch) -> some View {
         switch launch {
         case .solo(let d):
-            ContentView(initialDifficulty: d, initialMode: .solo, onHome: goHome)
-        case .versus(let d):
-            ContentView(initialDifficulty: d, initialMode: .versus, onHome: goHome)
-        case .multiplayer(let d):
-            MultiplayerView(difficulty: d, onClose: goHome)
+            ContentView(initialDifficulty: d, onHome: goHome)
+        case .quickRace(let d):
+            MultiplayerView(mode: .quick(d), onClose: goHome)
+        case .bot(let d):
+            MultiplayerView(mode: .bot(d), onClose: goHome)
+        case .hostRoom(let d, let rule):
+            MultiplayerView(mode: .host(d, rule), onClose: goHome)
+        case .joinRoom(let code):
+            MultiplayerView(mode: .join(code: code), onClose: goHome)
         }
     }
 
     /// 난이도에 맞춰 방향을 맞추고 게임 화면으로 전환
     private func start(_ launch: GameLaunch) {
-        setAppOrientation(launch.difficulty.prefersLandscape ? .landscapeRight : .portrait)
+        setAppOrientation(launch.prefersLandscape ? .landscapeRight : .portrait)
         withAnimation(.easeInOut(duration: 0.25)) { self.launch = launch }
     }
 
@@ -68,21 +80,39 @@ struct StartView: View {
 
     /// 난이도 선택 시트를 띄울 함께하기 모드 (nil이면 닫힘)
     @State private var pickerFor: MultiMode? = nil
+    /// 친구와 대전(방 코드) 시트 표시 여부
+    @State private var showFriend = false
 
     private let appBackground = Color(red: 0.07, green: 0.08, blue: 0.10)
     private let contentMaxWidth: CGFloat = 460
 
     /// 시작 전 난이도 선택이 필요한 "함께하기" 모드
-    enum MultiMode: Identifiable {
-        case multiplayer, versus
-        var id: Int { self == .multiplayer ? 0 : 1 }
-        var title: String { self == .multiplayer ? "멀티플레이 레이스" : "판 코드 대전" }
-        var subtitle: String { self == .multiplayer ? "온라인 동시 레이스" : "같은 판 코드로 대결" }
-        var icon: String { self == .multiplayer ? "person.2.fill" : "number" }
+    enum MultiMode: Int, Identifiable, CaseIterable {
+        case multiplayer, bot
+        var id: Int { rawValue }
+        var title: String {
+            switch self {
+            case .multiplayer: return "멀티플레이 레이스"
+            case .bot:         return "봇과 대전"
+            }
+        }
+        var subtitle: String {
+            switch self {
+            case .multiplayer: return "온라인 동시 레이스"
+            case .bot:         return "혼자서 봇과 레이스"
+            }
+        }
+        var icon: String {
+            switch self {
+            case .multiplayer: return "person.2.fill"
+            case .bot:         return "cpu"
+            }
+        }
         var color: Color {
-            self == .multiplayer
-                ? Color(red: 0.20, green: 0.55, blue: 0.95)
-                : Color(red: 0.46, green: 0.42, blue: 0.82)
+            switch self {
+            case .multiplayer: return Color(red: 0.20, green: 0.55, blue: 0.95)
+            case .bot:         return Color(red: 0.20, green: 0.62, blue: 0.50)
+            }
         }
     }
 
@@ -105,11 +135,19 @@ struct StartView: View {
             DifficultyPicker(title: mode.title) { d in
                 pickerFor = nil
                 switch mode {
-                case .multiplayer: onLaunch(.multiplayer(d))
-                case .versus:      onLaunch(.versus(d))
+                case .multiplayer: onLaunch(.quickRace(d))
+                case .bot:         onLaunch(.bot(d))
                 }
             }
             .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showFriend) {
+            FriendRoomSheet(
+                onHost: { d, rule in showFriend = false; onLaunch(.hostRoom(d, rule)) },
+                onJoin: { code in showFriend = false; onLaunch(.joinRoom(code: code)) }
+            )
+            .presentationDetents([.large])
             .presentationDragIndicator(.visible)
         }
     }
@@ -173,7 +211,7 @@ struct StartView: View {
         .buttonStyle(.plain)
     }
 
-    // MARK: 함께하기 (멀티 / 대전)
+    // MARK: 함께하기 (멀티 / 봇)
 
     private var multiSection: some View {
         VStack(spacing: 10) {
@@ -186,9 +224,40 @@ struct StartView: View {
             }
             HStack(spacing: 10) {
                 multiButton(.multiplayer)
-                multiButton(.versus)
+                multiButton(.bot)
             }
+            friendButton
         }
+    }
+
+    /// 방 코드로 친구를 초대해 실시간 대결
+    private var friendButton: some View {
+        Button {
+            Haptics.tap()
+            showFriend = true
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "person.badge.plus")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundColor(.white)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("친구와 대전")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundColor(.white)
+                    Text("방 코드로 초대 · 실시간 대결")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(Color(white: 0.9))
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundColor(Color(white: 0.85))
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .background(RoundedRectangle(cornerRadius: 16).fill(Color(red: 0.55, green: 0.35, blue: 0.85)))
+        }
+        .buttonStyle(.plain)
     }
 
     private var divider: some View {
@@ -299,6 +368,149 @@ private struct DifficultyPicker: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(sheetBackground.ignoresSafeArea())
         .preferredColorScheme(.dark)
+    }
+}
+
+/// 친구와 대전 — 방 만들기(코드 발급) / 코드로 참가 선택 시트
+private struct FriendRoomSheet: View {
+    let onHost: (Difficulty, RaceRule) -> Void
+    let onJoin: (String) -> Void
+
+    @State private var code = ""
+    @State private var rule: RaceRule = .speed
+    private let sheetBackground = Color(red: 0.10, green: 0.11, blue: 0.13)
+    private let accent = Color(red: 0.55, green: 0.35, blue: 0.85)
+    private var normalized: String { RoomCode.normalize(code) }
+
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: 24) {
+                header
+                hostSection
+                divider
+                joinSection
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 22)
+            .padding(.bottom, 28)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(sheetBackground.ignoresSafeArea())
+        .preferredColorScheme(.dark)
+    }
+
+    private var header: some View {
+        VStack(spacing: 4) {
+            Text("친구와 대전")
+                .font(.system(size: 18, weight: .bold))
+                .foregroundColor(.white)
+            Text("방을 만들어 코드를 공유하거나, 받은 코드로 참가하세요")
+                .font(.system(size: 13))
+                .foregroundColor(Color(white: 0.55))
+                .multilineTextAlignment(.center)
+        }
+    }
+
+    // MARK: 방 만들기
+
+    private var hostSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionLabel("방 만들기", systemImage: "plus.circle.fill")
+            rulePicker
+            ForEach(Difficulty.allCases) { d in
+                Button {
+                    Haptics.tap()
+                    onHost(d, rule)
+                } label: {
+                    HStack {
+                        Text(d.rawValue)
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundColor(.white)
+                        Spacer()
+                        Text("\(d.rows)×\(d.cols) · 지뢰 \(d.mineCount)")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(Color(white: 0.55))
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundColor(Color(white: 0.4))
+                            .padding(.leading, 4)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 13)
+                    .background(RoundedRectangle(cornerRadius: 12).fill(Color(white: 0.16)))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    // MARK: 코드로 참가
+
+    private var joinSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionLabel("코드로 참가", systemImage: "arrow.right.circle.fill")
+            TextField("", text: Binding(get: { code }, set: { code = RoomCode.normalize($0) }),
+                      prompt: Text("방 코드 입력 (예: ABC234)").foregroundColor(Color(white: 0.4)))
+                .font(.system(size: 20, weight: .bold, design: .monospaced))
+                .foregroundColor(.white)
+                .tracking(4)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.characters)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 14)
+                .background(RoundedRectangle(cornerRadius: 12).fill(Color(white: 0.16)))
+
+            Button {
+                Haptics.tap()
+                onJoin(normalized)
+            } label: {
+                Text("참가하기")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity).frame(height: 50)
+                    .background(RoundedRectangle(cornerRadius: 12)
+                        .fill(normalized.count >= 4 ? accent : Color(white: 0.2)))
+            }
+            .buttonStyle(.plain)
+            .disabled(normalized.count < 4)
+        }
+    }
+
+    /// 승리 규칙 선택 (스피드 / 지뢰 사냥)
+    private var rulePicker: some View {
+        HStack(spacing: 8) {
+            ForEach([RaceRule.speed, RaceRule.score], id: \.rawValue) { r in
+                Button {
+                    Haptics.tap()
+                    rule = r
+                } label: {
+                    VStack(spacing: 3) {
+                        Text(r.title)
+                            .font(.system(size: 14, weight: .bold))
+                        Text(r.subtitle)
+                            .font(.system(size: 10, weight: .medium))
+                            .opacity(0.85)
+                    }
+                    .foregroundColor(rule == r ? .white : Color(white: 0.6))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(RoundedRectangle(cornerRadius: 10)
+                        .fill(rule == r ? accent : Color(white: 0.16)))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func sectionLabel(_ text: String, systemImage: String) -> some View {
+        Label(text, systemImage: systemImage)
+            .font(.system(size: 14, weight: .bold))
+            .foregroundColor(.white)
+    }
+
+    private var divider: some View {
+        Rectangle().fill(Color(white: 0.2)).frame(height: 1)
     }
 }
 

@@ -72,6 +72,11 @@ struct CellView: View {
             // 게임이 끝났는데 지뢰가 아닌 곳에 깃발이면 오답 표시
             if gameEnded && !cell.isMine {
                 Text("❌").font(.system(size: unit * 0.5))
+            } else if let owner = cell.flagOwner {
+                // 지뢰 대결(공유 보드): 누가 꽂았는지 색으로 구분
+                Image(systemName: "flag.fill")
+                    .font(.system(size: unit * 0.5, weight: .black))
+                    .foregroundColor(flagColor(owner))
             } else {
                 Text("🚩").font(.system(size: unit * 0.5))
             }
@@ -83,6 +88,14 @@ struct CellView: View {
                     .font(.system(size: unit * 0.58, weight: .heavy, design: .rounded))
                     .foregroundColor(numberColor(cell.adjacent))
             }
+        }
+    }
+
+    /// 깃발 소유자 색 (나=파랑, 상대=주황) — MultiplayerView의 meColor/oppColor와 맞춤
+    private func flagColor(_ owner: FlagOwner) -> Color {
+        switch owner {
+        case .me:       return Color(red: 0.30, green: 0.65, blue: 1.00)
+        case .opponent: return Color(red: 0.98, green: 0.50, blue: 0.32)
         }
     }
 
