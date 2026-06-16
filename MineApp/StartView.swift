@@ -4,7 +4,7 @@ import SwiftUI
 enum GameLaunch: Identifiable {
     case solo(Difficulty)
     case quickRace(Difficulty)               // 자동 대기열 매칭
-    case bot(Difficulty)                     // 봇과 레이스
+    case bot(Difficulty, RaceRule)           // 봇과 대전 (규칙 선택)
     case hostRoom(Difficulty, RaceRule)      // 방 만들기(코드 발급, 규칙 선택)
     case joinRoom(code: String)              // 코드로 참가
 
@@ -12,7 +12,7 @@ enum GameLaunch: Identifiable {
         switch self {
         case .solo(let d):         return "solo-\(d.rawValue)"
         case .quickRace(let d):    return "quick-\(d.rawValue)"
-        case .bot(let d):          return "bot-\(d.rawValue)"
+        case .bot(let d, let r):   return "bot-\(d.rawValue)-\(r.rawValue)"
         case .hostRoom(let d, let r): return "host-\(d.rawValue)-\(r.rawValue)"
         case .joinRoom(let c):     return "join-\(c)"
         }
@@ -21,7 +21,7 @@ enum GameLaunch: Identifiable {
     /// 시작 시 가로 화면이 필요한지(참가는 매칭 전이라 세로로 시작 후 보정).
     var prefersLandscape: Bool {
         switch self {
-        case .solo(let d), .quickRace(let d), .bot(let d), .hostRoom(let d, _):
+        case .solo(let d), .quickRace(let d), .bot(let d, _), .hostRoom(let d, _):
             return d.prefersLandscape
         case .joinRoom:
             return false
@@ -52,8 +52,8 @@ struct RootView: View {
             ContentView(initialDifficulty: d, onHome: goHome)
         case .quickRace(let d):
             MultiplayerView(mode: .quick(d), onClose: goHome)
-        case .bot(let d):
-            MultiplayerView(mode: .bot(d), onClose: goHome)
+        case .bot(let d, let rule):
+            MultiplayerView(mode: .bot(d, rule), onClose: goHome)
         case .hostRoom(let d, let rule):
             MultiplayerView(mode: .host(d, rule), onClose: goHome)
         case .joinRoom(let code):
@@ -99,7 +99,7 @@ struct StartView: View {
         var subtitle: String {
             switch self {
             case .multiplayer: return "온라인 동시 레이스"
-            case .bot:         return "혼자서 봇과 레이스"
+            case .bot:         return "스피드·지뢰 대결"
             }
         }
         var icon: String {
@@ -132,11 +132,11 @@ struct StartView: View {
         }
         .background(appBackground.ignoresSafeArea())
         .sheet(item: $pickerFor) { mode in
-            DifficultyPicker(title: mode.title) { d in
+            DifficultyPicker(title: mode.title, showRule: mode == .bot) { d, rule in
                 pickerFor = nil
                 switch mode {
                 case .multiplayer: onLaunch(.quickRace(d))
-                case .bot:         onLaunch(.bot(d))
+                case .bot:         onLaunch(.bot(d, rule))
                 }
             }
             .presentationDetents([.medium, .large])
@@ -315,12 +315,15 @@ struct StartView: View {
     }
 }
 
-/// 멀티/대전 시작 전 난이도 선택 시트
+/// 멀티/대전 시작 전 난이도 선택 시트 (봇전은 규칙도 함께 고른다)
 private struct DifficultyPicker: View {
     let title: String
-    let onPick: (Difficulty) -> Void
+    var showRule: Bool = false
+    let onPick: (Difficulty, RaceRule) -> Void
 
+    @State private var rule: RaceRule = .speed
     private let sheetBackground = Color(red: 0.10, green: 0.11, blue: 0.13)
+    private let accent = Color(red: 0.20, green: 0.62, blue: 0.50)
 
     var body: some View {
         VStack(spacing: 0) {
@@ -328,18 +331,24 @@ private struct DifficultyPicker: View {
                 Text(title)
                     .font(.system(size: 18, weight: .bold))
                     .foregroundColor(.white)
-                Text("난이도를 선택하세요")
+                Text(showRule ? "규칙과 난이도를 선택하세요" : "난이도를 선택하세요")
                     .font(.system(size: 13))
                     .foregroundColor(Color(white: 0.55))
             }
             .padding(.top, 22)
             .padding(.bottom, 16)
 
+            if showRule {
+                rulePicker
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 14)
+            }
+
             VStack(spacing: 10) {
                 ForEach(Difficulty.allCases) { d in
                     Button {
                         Haptics.tap()
-                        onPick(d)
+                        onPick(d, rule)
                     } label: {
                         HStack {
                             Text(d.rawValue)
@@ -368,6 +377,32 @@ private struct DifficultyPicker: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(sheetBackground.ignoresSafeArea())
         .preferredColorScheme(.dark)
+    }
+
+    /// 승리 규칙 선택 (스피드 / 지뢰 대결)
+    private var rulePicker: some View {
+        HStack(spacing: 8) {
+            ForEach([RaceRule.speed, RaceRule.score], id: \.rawValue) { r in
+                Button {
+                    Haptics.tap()
+                    rule = r
+                } label: {
+                    VStack(spacing: 3) {
+                        Text(r.title)
+                            .font(.system(size: 14, weight: .bold))
+                        Text(r.subtitle)
+                            .font(.system(size: 10, weight: .medium))
+                            .opacity(0.85)
+                    }
+                    .foregroundColor(rule == r ? .white : Color(white: 0.6))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(RoundedRectangle(cornerRadius: 10)
+                        .fill(rule == r ? accent : Color(white: 0.16)))
+                }
+                .buttonStyle(.plain)
+            }
+        }
     }
 }
 

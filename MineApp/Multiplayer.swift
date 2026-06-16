@@ -56,7 +56,7 @@ struct SharedBoardState {
 /// 레이스 진입 방식 — 홈에서 고른 모드가 그대로 전달된다.
 enum RaceMode: Equatable {
     case quick(Difficulty)             // 자동 대기열 매칭(아무나) — 스피드 고정
-    case bot(Difficulty)               // 봇과 레이스(오프라인) — 스피드 고정
+    case bot(Difficulty, RaceRule)     // 봇과 대전(오프라인) — 규칙 선택(스피드 / 지뢰 대결)
     case host(Difficulty, RaceRule)    // 방 만들기 → 코드 발급 (규칙 선택)
     case join(code: String)            // 코드로 참가 (규칙은 방에서 받음)
 
@@ -65,7 +65,7 @@ enum RaceMode: Equatable {
     /// 초기 화면 방향 결정용 난이도. 참가는 매칭 전이라 알 수 없어 nil.
     var difficulty: Difficulty? {
         switch self {
-        case .quick(let d), .bot(let d), .host(let d, _): return d
+        case .quick(let d), .bot(let d, _), .host(let d, _): return d
         case .join: return nil
         }
     }
@@ -207,4 +207,303 @@ final class MockMatchService: MatchService {
     func leave() { timer?.invalidate(); timer = nil }
 
     private static let names = ["지뢰왕", "폭탄해체가", "깃발장인", "마인스위퍼", "행운의초보", "스피드러너", "9초컷"]
+}
+
+/// 봇전 전용 서비스 — 오프라인에서 봇과 대결한다.
+/// - 스피드: 시간 기반으로 상대 진행을 시뮬레이션하다 일정 시각에 완료한다.
+/// - 지뢰 대결: 봇이 같은 보드의 '미러'를 직접 플레이한다. 봇이 지뢰를 차지(깃발)하거나 안전 칸을
+///   열면 onRemoteBoard로 사람 화면의 공유 보드에 반영되고, 사람의 동작은 pushReveal/pushFlag로
+///   봇 미러에 반영된다. 양쪽이 같은 한 판에서 지뢰를 두고 실시간으로 겨룬다.
+@MainActor
+final class BotMatchService: MatchService {
+    var onOpponent: ((OpponentStatus) -> Void)?
+    var onRoomCode: ((String) -> Void)?
+    var onRemoteBoard: ((SharedBoardState) -> Void)?
+
+    private let rule: RaceRule
+    private var info: MatchInfo?
+
+    // 스피드: 시간 기반 상대 시뮬레이션
+    private var speedTimer: Timer?
+    private var elapsed = 0
+    private var finishAt: Int           // 실제 완료 시각(초) — find(difficulty:)에서 난이도에 맞게 정해진다
+    private let finishOverride: Int?    // 명시적으로 지정한 완료 시각(테스트용). 있으면 난이도 기본값보다 우선.
+
+    // 지뢰 대결: 봇이 직접 플레이하는 공유 보드 미러
+    private var botModel: GameModel?
+    private var botTask: Task<Void, Never>?
+    private var humanFlags: Set<Int> = []
+    private var flagBias = 0.45         // 한 수에서 (추론된)지뢰를 차지할 확률 — 낮을수록 숫자를 더 연다
+
+    private static let neighbors = [(-1,-1),(-1,0),(-1,1),(0,-1),(0,1),(1,-1),(1,0),(1,1)]
+
+    init(rule: RaceRule, opponentFinishSeconds: Int? = nil) {
+        self.rule = rule
+        self.finishOverride = opponentFinishSeconds.map { max(5, $0) }
+        // 난이도가 정해지는 find(difficulty:)에서 다시 설정. 그 전까지의 임시 기본값.
+        self.finishAt = finishOverride ?? 60
+    }
+
+    // MARK: 매칭(봇은 즉시 성사)
+
+    func find(difficulty: Difficulty) async throws -> MatchInfo {
+        try await Task.sleep(nanoseconds: 1_200_000_000)   // 매칭 연출용 지연
+        let info = MatchInfo(
+            seed: UInt64.random(in: UInt64.min...UInt64.max),
+            difficulty: difficulty,
+            safeR: difficulty.rows / 2,
+            safeC: difficulty.cols / 2,
+            opponentName: Self.names.randomElement()!,
+            rule: rule
+        )
+        self.info = info
+        // 스피드 모드: 난이도가 높을수록 봇이 늦게 완료해 사람이 이길 여유를 준다.
+        self.finishAt = finishOverride ?? Self.speedFinishSeconds(for: difficulty)
+        return info
+    }
+
+    // 봇전엔 방 코드/참가 개념이 없다(자동 매칭과 동일하게 처리).
+    func createRoom(difficulty: Difficulty, rule: RaceRule) async throws -> MatchInfo {
+        try await find(difficulty: difficulty)
+    }
+    func joinRoom(code: String) async throws -> MatchInfo {
+        try await find(difficulty: .intermediate)
+    }
+
+    func beginRace() {
+        guard let info else { return }
+        switch rule {
+        case .speed: startSpeedSim()
+        case .score: startBoardBot(info)
+        }
+    }
+
+    func report(progress: Double, phase: RacerPhase, elapsed: Int, score: Int) {
+        // 봇은 사람 진행을 공유 보드로 직접 보므로 별도 처리 없음.
+    }
+
+    // 사람의 공유 보드 동작을 봇 미러에 반영한다(봇이 이미 차지된 칸을 피하도록).
+    func pushReveal(_ safe: [Int], exploded: [Int]) {
+        guard rule == .score, let model = botModel else { return }
+        model.applySharedState(SharedBoardState(revealed: safe, exploded: exploded,
+                                                myFlags: [], oppFlags: Array(humanFlags)))
+    }
+    func pushFlag(_ index: Int, set: Bool) {
+        guard rule == .score, let model = botModel else { return }
+        if set { humanFlags.insert(index) } else { humanFlags.remove(index) }
+        model.applySharedState(SharedBoardState(revealed: [], exploded: [],
+                                                myFlags: [], oppFlags: Array(humanFlags)))
+    }
+
+    func leave() {
+        speedTimer?.invalidate(); speedTimer = nil
+        botTask?.cancel(); botTask = nil
+        // botModel은 다음 대결(재매칭) 때 재사용 — startSeededGame이 타이머를 정리/재시작한다.
+    }
+
+    // MARK: 스피드 — 시간 기반 상대
+
+    private func startSpeedSim() {
+        elapsed = 0
+        speedTimer?.invalidate()
+        speedTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.speedTick() }
+        }
+    }
+    private func speedTick() {
+        elapsed += 1
+        if elapsed >= finishAt {
+            onOpponent?(OpponentStatus(progress: 1, phase: .won, elapsed: elapsed, score: 0))
+            speedTimer?.invalidate(); speedTimer = nil
+        } else {
+            onOpponent?(OpponentStatus(progress: min(1, Double(elapsed) / Double(finishAt)),
+                                       phase: .playing, elapsed: elapsed, score: 0))
+        }
+    }
+
+    // MARK: 지뢰 대결 — 봇이 같은 보드를 직접 플레이
+
+    private func startBoardBot(_ info: MatchInfo) {
+        let model = botModel ?? GameModel()
+        model.difficulty = info.difficulty
+        model.startSeededGame(seed: info.seed, safeR: info.safeR, safeC: info.safeC,
+                              rule: .score, shared: true)
+        // 봇이 연 칸/꽂은 깃발을 사람 화면(공유 보드)으로 내보낸다.
+        model.onPushReveal = { [weak self] _, _ in self?.emitBoard() }
+        model.onPushFlag   = { [weak self] _, _ in self?.emitBoard() }
+        botModel = model
+        humanFlags.removeAll()
+        flagBias = Self.flagBias(for: info.difficulty)
+        scheduleBotMoves(info.difficulty)
+    }
+
+    private func scheduleBotMoves(_ difficulty: Difficulty) {
+        let base = Self.turnInterval(for: difficulty)
+        botTask?.cancel()
+        botTask = Task { @MainActor [weak self] in
+            // 사람이 먼저 보드를 살펴볼 여유를 준다(시작하자마자 점수가 벌어지는 느낌 방지).
+            try? await Task.sleep(nanoseconds: 2_200_000_000)
+            while !Task.isCancelled {
+                guard let self, let model = self.botModel, model.state == .playing else { return }
+                self.botActOnce(on: model)
+                let jitter = Double.random(in: 0.8...1.4)
+                try? await Task.sleep(nanoseconds: UInt64(base * jitter * 1_000_000_000))
+            }
+        }
+    }
+
+    /// 봇 한 수 — 사람처럼 둔다.
+    /// 1) 열린 숫자만으로 안전/지뢰를 추론한다. 2) 숫자를 열어 정보를 모으는 걸 우선시하되,
+    /// 확정된 지뢰는 (flagBias 확률로) 깃발을 꽂아 차지한다. 3) 추론이 막히면 보드를 넓힌다.
+    private func botActOnce(on model: GameModel) {
+        let d = deductions(in: model)
+
+        // 확정 지뢰가 있으면 일부만 차지하고, 나머지 턴엔 숫자를 더 연다(사람처럼 천천히).
+        if !d.mines.isEmpty, Double.random(in: 0...1) < flagBias {
+            claim(d.mines.randomElement()!, on: model)
+        } else if let safe = d.safe.randomElement() {
+            model.reveal(safe.0, safe.1)            // 추론으로 안전한 칸을 연다(숫자 확장)
+        } else if !d.mines.isEmpty {
+            claim(d.mines.randomElement()!, on: model)
+        } else if let safe = frontierSafeCell(in: model) {
+            model.reveal(safe.0, safe.1)            // 추론이 막힘 → 안전한 칸을 골라 보드를 넓힌다
+        } else if let mine = unclaimedMine(in: model) {
+            claim(mine, on: model)                  // 최후의 수단(교착 방지)
+        }
+    }
+
+    private func claim(_ cell: (Int, Int), on model: GameModel) {
+        // 이미 (사람이) 차지/오픈된 칸이면 건너뛴다.
+        guard !model.grid[cell.0][cell.1].isRevealed, !model.grid[cell.0][cell.1].isFlagged else { return }
+        model.toggleFlag(cell.0, cell.1)            // 깃발 = 지뢰 차지(점수)
+    }
+
+    /// 열린 숫자만으로 확정할 수 있는 안전 칸/지뢰 칸(사람의 기본 추론과 동일).
+    /// - 숫자 == 주변 확정지뢰(깃발+터진 지뢰) → 나머지 닫힌 칸은 모두 안전
+    /// - 숫자 − 확정지뢰 == 닫힌 칸 수 → 닫힌 칸은 모두 지뢰
+    private func deductions(in model: GameModel) -> (safe: [(Int, Int)], mines: [(Int, Int)]) {
+        let cols = model.cols
+        var safe = Set<Int>(), mines = Set<Int>()
+        for r in 0..<model.rows {
+            for c in 0..<cols {
+                let cell = model.grid[r][c]
+                guard cell.isRevealed, !cell.isMine, cell.adjacent > 0 else { continue }
+                var hidden: [Int] = []
+                var known = 0
+                for (dr, dc) in Self.neighbors {
+                    let nr = r + dr, nc = c + dc
+                    guard nr >= 0, nr < model.rows, nc >= 0, nc < cols else { continue }
+                    let n = model.grid[nr][nc]
+                    if n.isFlagged || n.exploded { known += 1 }      // 깃발/터진 지뢰 = 확정 지뢰
+                    else if !n.isRevealed { hidden.append(nr * cols + nc) }
+                }
+                guard !hidden.isEmpty else { continue }
+                if cell.adjacent == known {
+                    hidden.forEach { safe.insert($0) }               // 숫자 충족 → 나머지는 안전
+                } else if cell.adjacent - known == hidden.count {
+                    hidden.forEach { mines.insert($0) }              // 남은 닫힌 칸이 전부 지뢰
+                }
+            }
+        }
+        let mineList = mines.subtracting(safe).map { ($0 / cols, $0 % cols) }
+        return (safe.map { ($0 / cols, $0 % cols) }, mineList)
+    }
+
+    /// 봇 미러의 현재 상태를 사람 화면으로 보낸다(봇 깃발은 상대 색으로 보인다).
+    private func emitBoard() {
+        guard let model = botModel else { return }
+        var s = SharedBoardState()
+        var openedSafe = 0
+        for r in 0..<model.rows {
+            for c in 0..<model.cols {
+                let cell = model.grid[r][c]
+                let idx = r * model.cols + c
+                if cell.isRevealed {
+                    if cell.exploded { s.exploded.append(idx) }
+                    else { s.revealed.append(idx); openedSafe += 1 }
+                } else if cell.isFlagged, cell.flagOwner == .me {
+                    s.oppFlags.append(idx)          // 봇 깃발 = 사람 화면에선 상대 색
+                }
+            }
+        }
+        onRemoteBoard?(s)
+        // 진행바용 — 봇이 연 안전 칸 비율(공유 보드라 사람과 비슷하게 움직인다).
+        let total = model.rows * model.cols - model.difficulty.mineCount
+        let progress = total > 0 ? min(1, Double(openedSafe) / Double(total)) : 0
+        onOpponent?(OpponentStatus(progress: progress, phase: .playing,
+                                   elapsed: model.elapsed, score: model.myMineFlags))
+    }
+
+    // MARK: 봇 보조 — 후보 칸 찾기
+
+    /// 아직 누구도 차지하지 않은 지뢰. 사람처럼 '열린 칸에 인접한' 지뢰를 먼저, 없으면 아무 지뢰.
+    private func unclaimedMine(in model: GameModel) -> (Int, Int)? {
+        var frontier: [(Int, Int)] = []
+        var any: [(Int, Int)] = []
+        for r in 0..<model.rows {
+            for c in 0..<model.cols {
+                let cell = model.grid[r][c]
+                guard cell.isMine, !cell.isRevealed, !cell.isFlagged, cell.flagOwner == nil else { continue }
+                any.append((r, c))
+                if hasRevealedNeighbor(model, r, c) { frontier.append((r, c)) }
+            }
+        }
+        return frontier.randomElement() ?? any.randomElement()
+    }
+
+    /// 열린 칸에 인접한, 아직 닫힌 안전 칸(보드를 자연스럽게 넓혀 준다).
+    private func frontierSafeCell(in model: GameModel) -> (Int, Int)? {
+        var cands: [(Int, Int)] = []
+        for r in 0..<model.rows {
+            for c in 0..<model.cols {
+                let cell = model.grid[r][c]
+                guard !cell.isRevealed, !cell.isMine, !cell.isFlagged else { continue }
+                if hasRevealedNeighbor(model, r, c) { cands.append((r, c)) }
+            }
+        }
+        return cands.randomElement()
+    }
+
+    private func hasRevealedNeighbor(_ model: GameModel, _ r: Int, _ c: Int) -> Bool {
+        for (dr, dc) in Self.neighbors {
+            let nr = r + dr, nc = c + dc
+            if nr >= 0, nr < model.rows, nc >= 0, nc < model.cols, model.grid[nr][nc].isRevealed {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// 스피드 모드에서 봇이 보드를 완료하는 목표 시각(초). 난이도가 높을수록 길어 사람이 이길 여유를 준다.
+    /// 사용자 요청: 초급은 그대로(짧게), 중급 ≈1분, 고급 ≈5분, 최고급 ≈10분. ±는 매번 살짝 달라지게 둔 것.
+    private static func speedFinishSeconds(for d: Difficulty) -> Int {
+        switch d {
+        case .beginner:     return Int.random(in: 18...26)     // ≈20초 (기존과 비슷하게 짧게)
+        case .intermediate: return Int.random(in: 55...65)     // ≈1분
+        case .expert:       return Int.random(in: 285...315)   // ≈5분
+        case .ultimate:     return Int.random(in: 570...630)   // ≈10분
+        }
+    }
+
+    /// 난이도별 봇의 한 수 간격(초). 클수록 봇이 느리고(약하고), 사람이 이기기 쉽다.
+    private static func turnInterval(for d: Difficulty) -> Double {
+        switch d {
+        case .beginner:     return 2.2
+        case .intermediate: return 1.6
+        case .expert:       return 1.3
+        case .ultimate:     return 1.1
+        }
+    }
+
+    /// 난이도별 '확정 지뢰를 바로 차지할' 확률. 낮을수록 숫자를 더 열고(차지를 덜 하고) 약해진다.
+    private static func flagBias(for d: Difficulty) -> Double {
+        switch d {
+        case .beginner:     return 0.35
+        case .intermediate: return 0.45
+        case .expert:       return 0.50
+        case .ultimate:     return 0.55
+        }
+    }
+
+    private static let names = ["스윕봇", "마인봇", "지뢰봇", "디텍터봇", "클리어봇", "비프봇"]
 }

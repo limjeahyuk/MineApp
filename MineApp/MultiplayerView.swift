@@ -19,10 +19,13 @@ struct MultiplayerView: View {
         _vm = StateObject(wrappedValue: RaceViewModel(service: Self.makeService(for: mode)))
     }
 
-    /// 봇전이거나 Firebase SDK가 없으면 오프라인 목 상대, 그 외에는 실제 온라인 매칭.
+    /// 봇전은 전용 봇 서비스, Firebase SDK가 없으면 오프라인 목 상대, 그 외에는 실제 온라인 매칭.
     private static func makeService(for mode: RaceMode) -> MatchService {
+        if case .bot(_, let rule) = mode {
+            return BotMatchService(rule: rule)
+        }
         #if canImport(FirebaseFirestore)
-        return mode.isBot ? MockMatchService() : FirebaseMatchService()
+        return FirebaseMatchService()
         #else
         return MockMatchService()
         #endif
@@ -178,8 +181,8 @@ struct MultiplayerView: View {
                 Spacer()
                 flagToggle
             }
-            progressRow(label: "나", value: vm.myProgress, score: vm.myScore, color: meColor)
-            progressRow(label: vm.match?.opponentName ?? "상대", value: vm.opponent.progress,
+            progressRow(label: "나", value: vm.myBarProgress, score: vm.myScore, color: meColor)
+            progressRow(label: vm.match?.opponentName ?? "상대", value: vm.opponentBarProgress,
                         score: vm.opponentScore, color: oppColor)
         }
     }
@@ -188,7 +191,8 @@ struct MultiplayerView: View {
     private var isScoreMode: Bool { vm.match?.rule == .score }
 
     private func progressRow(label: String, value: Double, score: Int, color: Color) -> some View {
-        HStack(spacing: 8) {
+        let clamped = max(0, min(1, value))
+        return HStack(spacing: 8) {
             Text(label)
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundColor(Color(white: 0.7))
@@ -198,15 +202,21 @@ struct MultiplayerView: View {
                 ZStack(alignment: .leading) {
                     Capsule().fill(Color(white: 0.18))
                     Capsule().fill(color)
-                        .frame(width: max(0, min(1, value)) * geo.size.width)
+                        .frame(width: clamped * geo.size.width)
                 }
             }
             .frame(height: 10)
+            // 진행 퍼센트 — 스피드: 보드 완료율, 지뢰 대결: 차지한 지뢰 비율
+            Text("\(Int((clamped * 100).rounded()))%")
+                .font(.system(size: 13, weight: .bold, design: .rounded))
+                .foregroundColor(color)
+                .frame(width: 40, alignment: .trailing)
+                .monospacedDigit()
             if isScoreMode {
                 Text("\(score)")
                     .font(.system(size: 14, weight: .bold, design: .rounded))
                     .foregroundColor(color)
-                    .frame(width: 34, alignment: .trailing)
+                    .frame(width: 30, alignment: .trailing)
                     .monospacedDigit()
             }
         }

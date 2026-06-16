@@ -393,17 +393,21 @@ final class GameModel: ObservableObject {
         }
     }
 
-    /// 숫자 칸에서 주변 깃발 수가 숫자와 같으면 나머지 주변을 일괄 오픈
+    /// 숫자 칸에서 주변의 '확정된 지뢰' 수가 숫자와 같으면 나머지 주변을 일괄 오픈
     private func chord(_ r: Int, _ c: Int) {
         let cell = grid[r][c]
         guard cell.isRevealed, cell.adjacent > 0 else { return }
 
-        var flags = 0
+        // 확정된 지뢰 = 깃발 + 이미 터진 지뢰. 지뢰 대결에선 밟아도 죽지 않고 '터진' 채 남는데,
+        // 그 칸도 지뢰가 드러난 자리이므로 깃발과 똑같이 카운트한다. (안 그러면 터진 뒤엔 깃발 수가
+        // 숫자에 못 미쳐 주변 일괄 오픈이 영영 안 먹힌다)
+        var accounted = 0
         for (dr, dc) in offsets {
             let nr = r + dr, nc = c + dc
-            if inBounds(nr, nc) && grid[nr][nc].isFlagged { flags += 1 }
+            guard inBounds(nr, nc) else { continue }
+            if grid[nr][nc].isFlagged || grid[nr][nc].exploded { accounted += 1 }
         }
-        guard flags == cell.adjacent else { return }
+        guard accounted == cell.adjacent else { return }
 
         for (dr, dc) in offsets {
             let nr = r + dr, nc = c + dc

@@ -241,18 +241,20 @@ final class FirebaseMatchService: MatchService {
         boardHandle = node.observe(.value) { [weak self] snap in
             guard let self, let onBoard = self.onRemoteBoard else { return }
             var board = SharedBoardState()
-            if let reveal = snap.childSnapshot(forPath: "reveal").value as? [String: Any] {
-                board.revealed = reveal.keys.compactMap { Int($0) }
+            // RTDB는 노드 키가 모두 숫자이고 0..max 중 절반 이상이 차면 그 노드를 JSON '배열'로
+            // 변환해 돌려준다. 그러면 `.value as? [String: Any]`가 nil이 되어 후반(보드가 꽉 찰수록)
+            // 열림 동기화가 통째로 끊긴다. children을 순회하며 key를 읽으면 딕셔너리/배열 양쪽 모두에서
+            // 올바른 인덱스를 얻으므로 이 변환에 영향받지 않는다.
+            for case let child as DataSnapshot in snap.childSnapshot(forPath: "reveal").children {
+                if let idx = Int(child.key) { board.revealed.append(idx) }
             }
-            if let exploded = snap.childSnapshot(forPath: "exploded").value as? [String: Any] {
-                board.exploded = exploded.keys.compactMap { Int($0) }
+            for case let child as DataSnapshot in snap.childSnapshot(forPath: "exploded").children {
+                if let idx = Int(child.key) { board.exploded.append(idx) }
             }
-            if let flags = snap.childSnapshot(forPath: "flags").value as? [String: Any] {
-                for (key, owner) in flags {
-                    guard let idx = Int(key) else { continue }
-                    if (owner as? String) == self.myId { board.myFlags.append(idx) }
-                    else { board.oppFlags.append(idx) }
-                }
+            for case let child as DataSnapshot in snap.childSnapshot(forPath: "flags").children {
+                guard let idx = Int(child.key) else { continue }
+                if (child.value as? String) == self.myId { board.myFlags.append(idx) }
+                else { board.oppFlags.append(idx) }
             }
             onBoard(board)
         }

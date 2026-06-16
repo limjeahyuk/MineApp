@@ -18,6 +18,59 @@ struct ContentView: View {
     private let accentBlue = Color(red: 0.20, green: 0.45, blue: 0.85)
 
     var body: some View {
+        content
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(appBackground.ignoresSafeArea())
+            .overlay {
+                if showLossPopup { lossPopup }
+            }
+            .sheet(isPresented: $showCodeSheet) {
+                BoardCodeSheet(
+                    code: game.boardCode,
+                    accent: accentBlue,
+                    onNewBoard: { game.newGame() },
+                    onLoad: { game.loadCode($0) }
+                )
+                .presentationDetents([.medium])
+                .presentationDragIndicator(.visible)
+            }
+            .onChange(of: game.state) { _, newValue in
+                withAnimation(.easeInOut(duration: 0.25)) {
+                    showLossPopup = (newValue == .lost)
+                }
+                switch newValue {
+                case .won:  Haptics.notify(.success)
+                case .lost: Haptics.notify(.error)
+                default:    break
+                }
+            }
+            .onChange(of: game.difficulty) { _, newDiff in
+                // 코드 불러오기로 난이도가 바뀌면 방향도 맞춘다 (최고급=가로).
+                setAppOrientation(newDiff.prefersLandscape ? .landscapeRight : .portrait)
+            }
+            .onAppear {
+                guard !didStart else { return }
+                didStart = true
+                game.startSolo(difficulty: initialDifficulty)
+            }
+    }
+
+    // MARK: 레이아웃 분기 (최고급=가로 → 얇은 헤더바 + 꽉 찬 판)
+
+    /// 최고급은 가로 화면이라 세로 공간이 귀하다. 컨트롤을 한 줄로 합치고 판을 키운다.
+    private var isCompactLayout: Bool { game.difficulty.prefersLandscape }
+
+    @ViewBuilder
+    private var content: some View {
+        if isCompactLayout {
+            compactLayout
+        } else {
+            standardLayout
+        }
+    }
+
+    /// 일반(세로) 레이아웃 — 상단 바 / 헤더 / 보드 / 안내문구
+    private var standardLayout: some View {
         VStack(spacing: 12) {
             topBar
             header
@@ -27,40 +80,16 @@ struct ContentView: View {
         .padding(.horizontal, 8)
         .padding(.top, 10)
         .padding(.bottom, 14)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(appBackground.ignoresSafeArea())
-        .overlay {
-            if showLossPopup { lossPopup }
+    }
+
+    /// 컴팩트(가로·최고급) 레이아웃 — 얇은 헤더바 한 줄 + 화면을 거의 가득 채우는 보드
+    private var compactLayout: some View {
+        VStack(spacing: 5) {
+            compactBar
+            boardArea
         }
-        .sheet(isPresented: $showCodeSheet) {
-            BoardCodeSheet(
-                code: game.boardCode,
-                accent: accentBlue,
-                onNewBoard: { game.newGame() },
-                onLoad: { game.loadCode($0) }
-            )
-            .presentationDetents([.medium])
-            .presentationDragIndicator(.visible)
-        }
-        .onChange(of: game.state) { _, newValue in
-            withAnimation(.easeInOut(duration: 0.25)) {
-                showLossPopup = (newValue == .lost)
-            }
-            switch newValue {
-            case .won:  Haptics.notify(.success)
-            case .lost: Haptics.notify(.error)
-            default:    break
-            }
-        }
-        .onChange(of: game.difficulty) { _, newDiff in
-            // 코드 불러오기로 난이도가 바뀌면 방향도 맞춘다 (최고급=가로).
-            setAppOrientation(newDiff.prefersLandscape ? .landscapeRight : .portrait)
-        }
-        .onAppear {
-            guard !didStart else { return }
-            didStart = true
-            game.startSolo(difficulty: initialDifficulty)
-        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 5)
     }
 
     // MARK: 상단 바 (홈 버튼 + 난이도 + ⋯ 메뉴)
@@ -158,6 +187,87 @@ struct ContentView: View {
             .background(Color.black)
             .clipShape(RoundedRectangle(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(white: 0.25), lineWidth: 1))
+    }
+
+    // MARK: 얇은 헤더바 (최고급·가로 전용) — 홈·지뢰·얼굴·깃발·타이머·메뉴를 한 줄로
+
+    private var compactBar: some View {
+        HStack(spacing: 7) {
+            Button(action: goHome) {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(Color(white: 0.62))
+                    .frame(width: 34, height: 30)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Color(white: 0.14)))
+            }
+            .buttonStyle(.plain)
+
+            compactCounter(game.minesRemaining)
+
+            Spacer(minLength: 6)
+
+            // 얼굴(같은 판 재시작)
+            Button {
+                Haptics.tap()
+                game.resetCurrentGame()
+            } label: {
+                Text(face)
+                    .font(.system(size: 20))
+                    .frame(width: 42, height: 32)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Color(white: 0.20))
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(white: 0.34))))
+            }
+            .buttonStyle(.plain)
+
+            // 깃발 모드 토글
+            Button {
+                Haptics.tap()
+                flagMode.toggle()
+            } label: {
+                Image(systemName: "flag.fill")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundColor(flagMode ? .white : Color(white: 0.5))
+                    .frame(width: 40, height: 32)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(flagMode
+                        ? Color(red: 0.90, green: 0.30, blue: 0.24)
+                        : Color(white: 0.20)))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(flagMode
+                        ? Color(red: 1.0, green: 0.55, blue: 0.45)
+                        : Color(white: 0.34), lineWidth: 1.5))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(flagMode ? "깃발 모드 켜짐" : "깃발 모드 꺼짐")
+            .animation(.easeInOut(duration: 0.15), value: flagMode)
+
+            Spacer(minLength: 6)
+
+            compactCounter(game.elapsed)
+
+            Button {
+                Haptics.tap()
+                showCodeSheet = true
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundColor(Color(white: 0.62))
+                    .frame(width: 34, height: 30)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Color(white: 0.14)))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("판 코드")
+        }
+    }
+
+    /// 얇은 헤더바용 작은 카운터 (지뢰 수 / 경과 초)
+    private func compactCounter(_ value: Int) -> some View {
+        Text(String(format: "%03d", min(999, max(-99, value))))
+            .font(.system(size: 16, weight: .bold, design: .monospaced))
+            .foregroundColor(Color(red: 1.0, green: 0.23, blue: 0.19))
+            .padding(.horizontal, 7)
+            .frame(height: 30)
+            .background(Color.black)
+            .clipShape(RoundedRectangle(cornerRadius: 5))
+            .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color(white: 0.25), lineWidth: 1))
     }
 
     // MARK: 보드

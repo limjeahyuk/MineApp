@@ -36,7 +36,11 @@
       "Bash(killall -9 com.apple.CoreSimulator.CoreSimulatorService)",
       "Bash(route -n get -inet6 default)",
       "Bash(route -n get default)",
-      "Bash(osascript -e 'quit app \"Simulator\"')"
+      "Bash(osascript -e 'quit app \"Simulator\"')",
+      "Bash(git push *)",
+      "Bash(echo \"=== exit: $? ===\")",
+      "Bash(python3 -m json.tool .claude/settings.local.json)",
+      "Bash(python3 -c \"import PIL; print\\('Pillow', PIL.__version__\\)\")"
     ]
   }
 }

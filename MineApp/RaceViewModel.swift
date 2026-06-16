@@ -64,6 +64,23 @@ final class RaceViewModel: ObservableObject {
     /// 지뢰 대결 모드의 상대 점수 = 상대가 차지한 지뢰 수(공유 보드에서 바로 보임)
     var opponentScore: Int { game.rule == .score ? game.oppMineFlags : opponent.score }
 
+    /// 진행바에 표시할 내 진행률 0~1.
+    /// 스피드 = 보드 완료율(연 안전칸 비율), 지뢰 대결 = 차지한 지뢰 비율(찾은 지뢰 ÷ 전체 지뢰).
+    var myBarProgress: Double {
+        game.rule == .score ? mineRatio(myScore) : myProgress
+    }
+    /// 진행바에 표시할 상대 진행률 0~1. (지뢰 대결은 공유 보드라 상대 차지 지뢰를 바로 계산)
+    var opponentBarProgress: Double {
+        game.rule == .score ? mineRatio(opponentScore) : opponent.progress
+    }
+
+    /// 차지한 지뢰 수 → 전체 지뢰 대비 비율 0~1.
+    private func mineRatio(_ mines: Int) -> Double {
+        let total = game.difficulty.mineCount
+        guard total > 0 else { return 0 }
+        return min(1, max(0, Double(mines) / Double(total)))
+    }
+
     func start(_ mode: RaceMode) {
         self.mode = mode
         flow = .searching
@@ -92,9 +109,9 @@ final class RaceViewModel: ObservableObject {
 
     private func matchInfo(for mode: RaceMode) async throws -> MatchInfo {
         switch mode {
-        case .quick(let d), .bot(let d):  return try await service.find(difficulty: d)
-        case .host(let d, let rule):      return try await service.createRoom(difficulty: d, rule: rule)
-        case .join(let code):             return try await service.joinRoom(code: code)
+        case .quick(let d), .bot(let d, _): return try await service.find(difficulty: d)
+        case .host(let d, let rule):        return try await service.createRoom(difficulty: d, rule: rule)
+        case .join(let code):               return try await service.joinRoom(code: code)
         }
     }
 

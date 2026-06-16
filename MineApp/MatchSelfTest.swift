@@ -80,11 +80,26 @@ enum MatchSelfTest {
             for _ in 0..<100 where !(hostBoard.revealed.contains(5) && hostBoard.oppFlags.contains(10)) {
                 try? await Task.sleep(nanoseconds: 100_000_000)
             }
-            if hostBoard.revealed.contains(5) && hostBoard.oppFlags.contains(10) {
-                NSLog("MATCHTEST: ✓ 공유 보드 OK (게스트 열기·깃발이 호스트 화면에 반영, 상대 색으로)")
-                finish("PASS — 방 코드 매칭 + 보드/규칙 일치 + 진행률·점수 + 실시간 공유 보드 모두 정상")
-            } else {
+            guard hostBoard.revealed.contains(5) && hostBoard.oppFlags.contains(10) else {
                 finish("FAIL — 공유 보드 미동기화(revealed=\(hostBoard.revealed.sorted()), oppFlags=\(hostBoard.oppFlags.sorted()))")
+                return
+            }
+            NSLog("MATCHTEST: ✓ 공유 보드 OK (게스트 열기·깃발이 호스트 화면에 반영, 상대 색으로)")
+
+            // 5) 후반 재현: 칸을 조밀하게 열면 RTDB가 reveal 노드를 JSON '배열'로 변환한다.
+            //    이때 `.value as? [String: Any]` 캐스팅이 깨져 후반 열림 동기화가 통째로 끊겼던 버그를
+            //    검증한다(중급/고급 후반에 상대 오픈이 안 보이던 증상). 0..49 연속이면 확실히 배열로 변환된다.
+            let dense = Array(0...49)
+            guest.pushReveal(dense, exploded: [])
+            let topIndex = 49
+            for _ in 0..<100 where !hostBoard.revealed.contains(topIndex) {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+            if hostBoard.revealed.contains(topIndex) {
+                NSLog("MATCHTEST: ✓ 후반(배열 변환) 열림 동기화 OK — revealed 수=\(hostBoard.revealed.count)")
+                finish("PASS — 방 코드 매칭 + 보드/규칙 일치 + 진행률·점수 + 실시간 공유 보드(초반·후반 모두) 정상")
+            } else {
+                finish("FAIL — 후반 열림 미동기화(RTDB 배열 변환). 받은 revealed=\(hostBoard.revealed.sorted())")
             }
         } catch {
             finish("FAIL — \(error.localizedDescription) [\(error)]")
