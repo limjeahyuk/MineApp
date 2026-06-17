@@ -3,6 +3,10 @@ import Combine
 #if canImport(FirebaseFirestore)
 import FirebaseFirestore
 #endif
+// 보안 규칙(auth != null)을 만족시키려면 랭킹 읽기/쓰기 전에도 익명 로그인이 필요하다.
+#if canImport(FirebaseAuth)
+import FirebaseAuth
+#endif
 
 /// 랭킹 한 줄 — 한 번의 클리어 기록(난이도 + 시간).
 struct ScoreEntry: Identifiable, Codable, Equatable {
@@ -172,21 +176,40 @@ final class RankingService {
     private let db = Firestore.firestore(database: "mineappdatabase")
     private let collection = "scores"
 
+    /// 보안 규칙(auth != null)을 만족시키기 위해 모든 읽기/쓰기 전에 익명 로그인을 보장한다.
+    /// 앱 시작 시 미리 로그인하지만(AppDelegate), 빠른 클리어/느린 네트워크로 아직이면 여기서 기다린다.
+    private func ensureSignedIn() async throws {
+        #if canImport(FirebaseAuth)
+        if Auth.auth().currentUser == nil {
+            _ = try await Auth.auth().signInAnonymously()
+        }
+        #endif
+    }
+
     /// 개인 신기록을 1인 1행으로 갱신(upsert).
+    /// 로그인 보장 후 비동기로 쓴다. 실패하면(규칙/네트워크) 조용히 삼키지 않고 로그를 남긴다.
     func submitBest(_ e: ScoreEntry) {
         let docId = "\(e.deviceId)_\(e.difficulty)"
-        db.collection(collection).document(docId).setData([
-            "name": e.name,
-            "difficulty": e.difficulty,
-            "timeSec": e.timeSec,
-            "deviceId": e.deviceId,
-            "createdAt": FieldValue.serverTimestamp()
-        ], merge: true)
+        Task {
+            do {
+                try await ensureSignedIn()
+                try await db.collection(collection).document(docId).setData([
+                    "name": e.name,
+                    "difficulty": e.difficulty,
+                    "timeSec": e.timeSec,
+                    "deviceId": e.deviceId,
+                    "createdAt": FieldValue.serverTimestamp()
+                ], merge: true)
+            } catch {
+                print("랭킹 제출 실패(\(docId)): \(error)")
+            }
+        }
     }
 
     /// 난이도별 상위 기록(빠른 순).
     /// difficulty 단일 equality만 쓰고(복합 색인 불필요) 시간 정렬은 클라이언트에서 한다.
     func top(difficulty d: Difficulty, limit: Int) async throws -> [ScoreEntry] {
+        try await ensureSignedIn()
         let snap = try await db.collection(collection)
             .whereField("difficulty", isEqualTo: d.rawValue)
             .limit(to: 300)

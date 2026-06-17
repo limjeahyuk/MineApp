@@ -56,12 +56,15 @@ struct MineAppApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
-                .preferredColorScheme(.dark)   // 전체 다크 테마 강제
                 .task {
                     // 실제 Firestore 매칭 통합 테스트 (Firebase 설정 이후 실행)
                     #if canImport(FirebaseFirestore)
                     if CommandLine.arguments.contains("--matchtest") {
                         await MatchSelfTest.run()
+                    }
+                    // 랭킹(scores) 보안 규칙 검증
+                    if CommandLine.arguments.contains("--rankingtest") {
+                        await RankingSelfTest.run()
                     }
                     #endif
                 }

@@ -7,6 +7,9 @@ struct CellView: View {
     let cellSize: CGSize
     let onReveal: () -> Void
     let onFlag: () -> Void
+    /// 자동깃발 발동 대기 상태 — 켜지면 어떤 탭이든 이 칸을 '발동'(onProbe)으로 보낸다.
+    var probeMode: Bool = false
+    var onProbe: () -> Void = {}
 
     /// 글자/이모지 크기는 셀의 짧은 변 기준으로 스케일
     private var unit: CGFloat { min(cellSize.width, cellSize.height) }
@@ -21,6 +24,7 @@ struct CellView: View {
         // 일반 모드 → 탭: 칸 열기 / 길게: 깃발
         // 깃발 모드 → 탭: 깃발 / 길게: 칸 열기  (헤더의 깃발 버튼으로 전환)
         .onTapGesture {
+            if probeMode { onProbe(); return }   // 자동깃발: 탭한 숫자칸 주변 지뢰에 깃발
             if flagMode {
                 // 깃발 모드: 닫힌 칸은 깃발 / 열린 숫자는 주변 일괄 열기(chord)
                 if cell.isRevealed { onReveal() } else { flagAction() }
@@ -29,6 +33,7 @@ struct CellView: View {
             }
         }
         .onLongPressGesture(minimumDuration: 0.3) {
+            if probeMode { onProbe(); return }
             if flagMode { onReveal() } else { flagAction() }
         }
     }
@@ -41,27 +46,26 @@ struct CellView: View {
     @ViewBuilder
     private var background: some View {
         if cell.isRevealed {
-            // 열린 칸: 어둡고 평평하게 (가라앉은 느낌)
+            // 열린 칸: 평평하게 (가라앉은 느낌)
             RoundedRectangle(cornerRadius: 2)
-                .fill(cell.exploded ? Color(red: 0.55, green: 0.12, blue: 0.12)
-                                    : Color(white: 0.13))
+                .fill(cell.exploded ? Theme.cellExploded : Theme.cellRevealed)
                 .overlay(
                     RoundedRectangle(cornerRadius: 2)
-                        .stroke(Color(white: 0.22), lineWidth: 0.5)
+                        .stroke(Theme.cellRevealedStroke, lineWidth: 0.5)
                 )
         } else {
             // 닫힌 칸: 살짝 밝은 그라데이션 (도드라진 느낌)
             RoundedRectangle(cornerRadius: 3)
                 .fill(
                     LinearGradient(
-                        colors: [Color(white: 0.34), Color(white: 0.22)],
+                        colors: [Theme.cellClosedTop, Theme.cellClosedBottom],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 3)
-                        .stroke(Color(white: 0.45), lineWidth: 0.5)
+                        .stroke(Theme.cellClosedStroke, lineWidth: 0.5)
                 )
         }
     }
@@ -99,17 +103,17 @@ struct CellView: View {
         }
     }
 
-    /// 다크 배경에서도 잘 보이도록 밝게 조정한 숫자 색
+    /// 숫자 색 — 다크에선 밝게, 라이트에선 클래식 지뢰찾기처럼 진하게.
     private func numberColor(_ n: Int) -> Color {
         switch n {
-        case 1: return Color(red: 0.40, green: 0.70, blue: 1.00)   // 밝은 파랑
-        case 2: return Color(red: 0.40, green: 0.85, blue: 0.45)   // 초록
-        case 3: return Color(red: 1.00, green: 0.45, blue: 0.45)   // 코랄 레드
-        case 4: return Color(red: 0.70, green: 0.58, blue: 1.00)   // 보라
-        case 5: return Color(red: 1.00, green: 0.72, blue: 0.32)   // 앰버
-        case 6: return Color(red: 0.35, green: 0.85, blue: 0.85)   // 청록
-        case 7: return Color(white: 0.92)                          // 거의 흰색
-        default: return Color(white: 0.62)                         // 회색(8)
+        case 1: return Theme.rgb(dark: (0.40, 0.70, 1.00), light: (0.10, 0.20, 0.85))   // 파랑
+        case 2: return Theme.rgb(dark: (0.40, 0.85, 0.45), light: (0.10, 0.50, 0.12))   // 초록
+        case 3: return Theme.rgb(dark: (1.00, 0.45, 0.45), light: (0.80, 0.05, 0.05))   // 빨강
+        case 4: return Theme.rgb(dark: (0.70, 0.58, 1.00), light: (0.30, 0.10, 0.55))   // 보라/네이비
+        case 5: return Theme.rgb(dark: (1.00, 0.72, 0.32), light: (0.55, 0.20, 0.05))   // 앰버/마룬
+        case 6: return Theme.rgb(dark: (0.35, 0.85, 0.85), light: (0.05, 0.45, 0.50))   // 청록
+        case 7: return Theme.rgb(dark: (0.92, 0.92, 0.92), light: (0.10, 0.10, 0.10))   // 흰색/검정
+        default: return Theme.rgb(dark: (0.62, 0.62, 0.62), light: (0.40, 0.40, 0.40))  // 회색(8)
         }
     }
 }

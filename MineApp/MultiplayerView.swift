@@ -9,9 +9,22 @@ struct MultiplayerView: View {
     let mode: RaceMode
     let onClose: () -> Void
 
-    private let appBackground = Color(red: 0.07, green: 0.08, blue: 0.10)
+    private let appBackground = Theme.bg
     private let meColor = Color(red: 0.20, green: 0.55, blue: 0.95)
     private let oppColor = Color(red: 0.95, green: 0.45, blue: 0.30)
+    private let coopColor = Color(red: 0.22, green: 0.72, blue: 0.55)   // 합동 = 함께(초록)
+
+    /// 진입한 모드의 규칙(매칭 전에도 안다 — quick/bot/host는 규칙을 들고 들어온다. join은 매칭 후 확인).
+    private var modeRule: RaceRule? {
+        switch mode {
+        case .quick(_, let r), .bot(_, let r), .host(_, let r): return r
+        case .join: return nil
+        }
+    }
+    /// 진입 단계(매칭 전)부터 합동인지 — 검색 화면 문구용
+    private var isCoopLaunch: Bool { modeRule == .coop }
+    /// 매칭 후 합동 모드인지 — 레이스/결과 화면용(join 포함)
+    private var isCoop: Bool { vm.match?.rule == .coop }
 
     init(mode: RaceMode, onClose: @escaping () -> Void) {
         self.mode = mode
@@ -44,9 +57,20 @@ struct MultiplayerView: View {
                 resultOverlay(result)
                     .transition(.opacity)
             }
+
+            // 자리비움 경고 배너 (레이스 중에만)
+            if vm.flow == .racing, vm.afkWarning {
+                afkWarningBanner
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
         }
+        .animation(.easeInOut(duration: 0.2), value: vm.afkWarning)
         .onAppear { vm.start(mode) }
         .onDisappear { vm.leave() }
+        // 자리비움 항복 등으로 화면을 자동으로 닫아야 할 때
+        .onChange(of: vm.shouldExit) { _, exit in
+            if exit { onClose() }
+        }
         // 코드로 참가는 매칭 전 난이도를 모르므로, 매칭되면 보드 방향을 맞춘다.
         .onChange(of: vm.match?.difficulty) { _, diff in
             if let diff { setAppOrientation(diff.prefersLandscape ? .landscapeRight : .portrait) }
@@ -62,23 +86,23 @@ struct MultiplayerView: View {
         } else {
             VStack(spacing: 20) {
                 Spacer()
-                ProgressView().scaleEffect(1.6).tint(.white)
+                ProgressView().scaleEffect(1.6).tint(Theme.textSecondary)
                 Text(searchingTitle)
                     .font(.system(size: 18, weight: .semibold))
-                    .foregroundColor(.white)
+                    .foregroundColor(Theme.text)
 
                 if case .host = mode {
                     roomCodeBlock
                 } else {
-                    Text("같은 보드로 동시에 겨루는 레이스")
+                    Text(isCoopLaunch ? "같은 보드를 둘이서 함께 푸는 협동" : "같은 보드로 동시에 겨루는 레이스")
                         .font(.system(size: 13))
-                        .foregroundColor(Color(white: 0.55))
+                        .foregroundColor(Theme.textSecondary)
                 }
 
                 Spacer()
                 Button("취소", action: onClose)
                     .font(.system(size: 16, weight: .medium))
-                    .foregroundColor(Color(white: 0.6))
+                    .foregroundColor(Theme.textSecondary)
                     .padding(.bottom, 24)
             }
         }
@@ -86,10 +110,10 @@ struct MultiplayerView: View {
 
     private var searchingTitle: String {
         switch mode {
-        case .bot:   return "봇과 매칭 중…"
-        case .host:  return "상대 입장을 기다리는 중…"
+        case .bot:   return isCoopLaunch ? "봇 파트너와 준비 중…" : "봇과 매칭 중…"
+        case .host:  return isCoopLaunch ? "파트너 입장을 기다리는 중…" : "상대 입장을 기다리는 중…"
         case .join:  return "방에 입장 중…"
-        case .quick: return "상대를 찾는 중…"
+        case .quick: return isCoopLaunch ? "함께할 파트너를 찾는 중…" : "상대를 찾는 중…"
         }
     }
 
@@ -100,13 +124,13 @@ struct MultiplayerView: View {
             VStack(spacing: 10) {
                 Text("방 코드")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(Color(white: 0.5))
+                    .foregroundColor(Theme.textSecondary)
                 Text(code)
                     .font(.system(size: 34, weight: .heavy, design: .monospaced))
                     .tracking(6)
-                    .foregroundColor(.white)
+                    .foregroundColor(Theme.text)
                     .padding(.horizontal, 22).padding(.vertical, 12)
-                    .background(RoundedRectangle(cornerRadius: 14).fill(Color(white: 0.16)))
+                    .background(RoundedRectangle(cornerRadius: 14).fill(Theme.fill))
                 HStack(spacing: 10) {
                     Button {
                         UIPasteboard.general.string = code
@@ -114,24 +138,24 @@ struct MultiplayerView: View {
                     } label: {
                         Label("복사", systemImage: "doc.on.doc")
                             .font(.system(size: 14, weight: .semibold))
-                            .foregroundColor(.white)
+                            .foregroundColor(Theme.text)
                     }
                     ShareLink(item: "지뢰찾기 대전에 들어와요! 방 코드: \(code)") {
                         Label("공유", systemImage: "square.and.arrow.up")
                             .font(.system(size: 14, weight: .semibold))
-                            .foregroundColor(.white)
+                            .foregroundColor(Theme.text)
                     }
                 }
                 .padding(.top, 2)
                 Text("친구가 이 코드를 입력하면 대결이 시작돼요")
                     .font(.system(size: 12))
-                    .foregroundColor(Color(white: 0.5))
+                    .foregroundColor(Theme.textSecondary)
                     .padding(.top, 2)
             }
         } else {
             Text("방을 만드는 중…")
                 .font(.system(size: 13))
-                .foregroundColor(Color(white: 0.55))
+                .foregroundColor(Theme.textSecondary)
         }
     }
 
@@ -143,7 +167,7 @@ struct MultiplayerView: View {
                 .foregroundColor(Color(red: 0.95, green: 0.45, blue: 0.30))
             Text(error.errorDescription ?? "매칭에 실패했어요")
                 .font(.system(size: 17, weight: .semibold))
-                .foregroundColor(.white)
+                .foregroundColor(Theme.text)
                 .multilineTextAlignment(.center)
             Spacer()
             Button("돌아가기", action: onClose)
@@ -181,9 +205,28 @@ struct MultiplayerView: View {
                 Spacer()
                 flagToggle
             }
-            progressRow(label: "나", value: vm.myBarProgress, score: vm.myScore, color: meColor)
-            progressRow(label: vm.match?.opponentName ?? "상대", value: vm.opponentBarProgress,
-                        score: vm.opponentScore, color: oppColor)
+            if isCoop {
+                // 합동: 한 보드를 공유하므로 진행바는 하나(공동 진행도) + 파트너 표시.
+                progressRow(label: "함께", value: vm.myBarProgress, score: 0, color: coopColor)
+                partnerRow
+            } else {
+                progressRow(label: "나", value: vm.myBarProgress, score: vm.myScore, color: meColor)
+                progressRow(label: vm.match?.opponentName ?? "상대", value: vm.opponentBarProgress,
+                            score: vm.opponentScore, color: oppColor)
+            }
+        }
+    }
+
+    /// 합동: 함께 푸는 파트너 표시 줄
+    private var partnerRow: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "person.2.fill")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundColor(coopColor)
+            Text("\(vm.match?.opponentName ?? "파트너")와 함께 푸는 중")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(Theme.textSecondary)
+            Spacer()
         }
     }
 
@@ -195,12 +238,12 @@ struct MultiplayerView: View {
         return HStack(spacing: 8) {
             Text(label)
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundColor(Color(white: 0.7))
+                .foregroundColor(Theme.textSecondary)
                 .lineLimit(1)
                 .frame(width: 70, alignment: .leading)
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
-                    Capsule().fill(Color(white: 0.18))
+                    Capsule().fill(Theme.fill)
                     Capsule().fill(color)
                         .frame(width: clamped * geo.size.width)
                 }
@@ -226,9 +269,9 @@ struct MultiplayerView: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 16, weight: .bold))
-                .foregroundColor(Color(white: 0.6))
+                .foregroundColor(Theme.textSecondary)
                 .frame(width: 38, height: 38)
-                .background(Circle().fill(Color(white: 0.16)))
+                .background(Circle().fill(Theme.fill))
         }
         .buttonStyle(.plain)
     }
@@ -240,11 +283,11 @@ struct MultiplayerView: View {
         } label: {
             Image(systemName: "flag.fill")
                 .font(.system(size: 18, weight: .bold))
-                .foregroundColor(flagMode ? .white : Color(white: 0.5))
+                .foregroundColor(flagMode ? .white : Theme.textSecondary)
                 .frame(width: 38, height: 38)
                 .background(Circle().fill(flagMode
                     ? Color(red: 0.90, green: 0.30, blue: 0.24)
-                    : Color(white: 0.16)))
+                    : Theme.fill))
         }
         .buttonStyle(.plain)
     }
@@ -252,6 +295,11 @@ struct MultiplayerView: View {
     // MARK: 결과
 
     private func resultSubtitle(_ result: RaceResult) -> String {
+        if isCoop {
+            if vm.opponentLeft { return "파트너가 나가서 게임이 끝났어요" }
+            return result == .win ? "둘이서 보드를 모두 풀었어요!" : "지뢰를 밟아 함께 실패했어요"
+        }
+        if vm.opponentLeft { return "상대가 나가서 승리했어요" }
         if isScoreMode {
             let me = vm.myScore, opp = vm.opponentScore
             switch result {
@@ -264,6 +312,10 @@ struct MultiplayerView: View {
     }
 
     private func resultEmoji(_ result: RaceResult) -> String {
+        if isCoop {
+            if vm.opponentLeft { return "👋" }
+            return result == .win ? "🎉" : "💥"
+        }
         switch result {
         case .win:  return "🏆"
         case .lose: return "💥"
@@ -272,6 +324,10 @@ struct MultiplayerView: View {
     }
 
     private func resultTitle(_ result: RaceResult) -> String {
+        if isCoop {
+            if vm.opponentLeft { return "게임 종료" }
+            return result == .win ? "함께 클리어!" : "함께 실패"
+        }
         switch result {
         case .win:  return "승리!"
         case .lose: return "패배"
@@ -286,16 +342,16 @@ struct MultiplayerView: View {
                 Text(resultEmoji(result)).font(.system(size: 54))
                 Text(resultTitle(result))
                     .font(.system(size: 24, weight: .bold))
-                    .foregroundColor(.white)
+                    .foregroundColor(Theme.text)
                 Text(resultSubtitle(result))
                     .font(.system(size: 14))
-                    .foregroundColor(Color(white: 0.6))
+                    .foregroundColor(Theme.textSecondary)
                     .multilineTextAlignment(.center)
 
                 Button {
                     vm.rematch()
                 } label: {
-                    Text("다시 매칭")
+                    Text(isCoop ? "다시 하기" : "다시 매칭")
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundColor(.white)
                         .frame(maxWidth: .infinity).frame(height: 50)
@@ -306,15 +362,55 @@ struct MultiplayerView: View {
 
                 Button("나가기", action: onClose)
                     .font(.system(size: 14, weight: .medium))
-                    .foregroundColor(Color(white: 0.6))
+                    .foregroundColor(Theme.textSecondary)
             }
             .padding(26)
             .frame(maxWidth: 300)
             .background(
-                RoundedRectangle(cornerRadius: 20).fill(Color(white: 0.15))
-                    .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color(white: 0.28), lineWidth: 1))
+                RoundedRectangle(cornerRadius: 20).fill(Theme.fill)
+                    .overlay(RoundedRectangle(cornerRadius: 20).stroke(Theme.fillElevated, lineWidth: 1))
             )
             .padding(36)
         }
+    }
+
+    // MARK: 자리비움 경고 배너
+
+    private var afkWarningBanner: some View {
+        VStack {
+            HStack(spacing: 10) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundColor(.yellow)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("자리를 비우셨나요?")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundColor(.white)
+                    Text("\(afkTimeText(vm.afkRemaining)) 후 항복 처리됩니다")
+                        .font(.system(size: 12))
+                        .foregroundColor(.white.opacity(0.9))
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background(
+                RoundedRectangle(cornerRadius: 14)
+                    .fill(Color(red: 0.55, green: 0.25, blue: 0.10))
+                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.yellow.opacity(0.6), lineWidth: 1))
+            )
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            Spacer()
+        }
+    }
+
+    /// 남은 초 → "1분 30초" / "45초" 형식
+    private func afkTimeText(_ seconds: Int) -> String {
+        if seconds >= 60 {
+            let m = seconds / 60, s = seconds % 60
+            return s > 0 ? "\(m)분 \(s)초" : "\(m)분"
+        }
+        return "\(seconds)초"
     }
 }

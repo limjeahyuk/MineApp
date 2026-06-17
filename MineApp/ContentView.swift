@@ -11,11 +11,17 @@ struct ContentView: View {
     @State private var didStart = false      // 시작 1회만 적용
     @State private var flagMode = false      // 깃발 모드: 탭=깃발, 길게=칸 열기
     @State private var boardZoomed = false    // 확대 모드: 보드를 키우고 드래그로 이동
+    @State private var probing = false        // 자동깃발 발동 대기: 다음에 탭한 숫자칸 주변 지뢰에 깃발을 꽂는다
+    @State private var drawerOpen = false     // 고급+ 아이템 엣지 서랍 열림 여부
+    @State private var drawerOffsetY: CGFloat = 0       // 엣지 손잡이 세로 위치(드래그로 이동, 0=가운데)
+    @GestureState private var drawerDrag: CGFloat = 0   // 드래그 중 실시간 이동량
     @State private var showLossPopup = false // 패배 시 재시도 팝업
     @State private var showWinPopup = false  // 클리어 시 결과 팝업
     @State private var winRank: Int? = nil    // 클리어 시 전체 등수 (로딩 중·오프라인이면 nil)
     @State private var rankLoading = false    // 등수 조회 중
     @State private var showCodeSheet = false // 판 코드(시드) 시트
+    @State private var pendingResume: SoloSnapshot? = nil  // 이어하기 제안 대기(앱 종료 후 복원)
+    @Environment(\.scenePhase) private var scenePhase
 
     /// 같은 판 재시작 — 재시작 시 깃발 모드는 항상 꺼진 상태로 시작한다.
     private func restartGame() {
@@ -30,16 +36,34 @@ struct ContentView: View {
     }
 
     private let contentMaxWidth: CGFloat = 460
-    private let appBackground = Color(red: 0.07, green: 0.08, blue: 0.10)
+    private let appBackground = Theme.bg
     private let accentBlue = Color(red: 0.20, green: 0.45, blue: 0.85)
+    private let itemAccent = Color(red: 0.58, green: 0.42, blue: 0.96)   // 자동깃발(아이템) 보라
+
+    /// 고급·최고급은 칸이 많아 화면이 빽빽하므로, 아이템을 엣지 탭(서랍)에 숨긴다.
+    /// 초급·중급은 여유가 있어 하단에 떠 있는 버튼으로 둔다.
+    private var itemUsesEdgeDrawer: Bool {
+        game.difficulty == .expert || game.difficulty == .ultimate
+    }
 
     var body: some View {
         content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(appBackground.ignoresSafeArea())
+            // 자동깃발: 초급·중급은 하단 플로팅, 고급+는 오른쪽 엣지 서랍. (팝업 위로 겹치지 않게 팝업 전에 둔다)
+            .overlay(alignment: .bottomTrailing) {
+                if !itemUsesEdgeDrawer && !anyPopupShowing { bottomFloatingItem }
+            }
+            // 엣지 서랍은 세로 정중앙이 아니라 바닥에서 살짝 위에 둔다(엄지로 닿기 좋게).
+            .overlay(alignment: .bottomTrailing) {
+                if itemUsesEdgeDrawer && !anyPopupShowing {
+                    edgeDrawer.padding(.bottom, isCompactLayout ? 40 : 96)
+                }
+            }
             .overlay {
                 if showLossPopup { lossPopup }
                 if showWinPopup { winPopup }
+                if pendingResume != nil { resumePopup }
             }
             .sheet(isPresented: $showCodeSheet) {
                 BoardCodeSheet(
@@ -52,12 +76,13 @@ struct ContentView: View {
                 .presentationDragIndicator(.visible)
             }
             .onChange(of: game.state) { _, newValue in
+                if newValue != .playing { probing = false }   // 게임이 끝/리셋되면 아이템 발동 해제
                 withAnimation(.easeInOut(duration: 0.25)) {
                     showLossPopup = (newValue == .lost)
                 }
                 switch newValue {
-                case .won:  Haptics.notify(.success)
-                case .lost: Haptics.notify(.error)
+                case .won:  Haptics.notify(.success); SoloResumeStore.clear()
+                case .lost: Haptics.notify(.error);   SoloResumeStore.clear()
                 default:    break
                 }
             }
@@ -77,6 +102,13 @@ struct ContentView: View {
                 // 코드 불러오기로 난이도가 바뀌면 방향도 맞춘다 (최고급=가로).
                 setAppOrientation(newDiff.prefersLandscape ? .landscapeRight : .portrait)
             }
+            .onChange(of: scenePhase) { _, phase in
+                // 백그라운드로 갈 때 진행 중 솔로 판을 저장 → 앱을 완전히 꺼도 복원 가능.
+                // (강제 종료도 그 직전에 백그라운드 전환을 거치므로 함께 커버된다)
+                if phase == .background, let snap = game.makeResumeSnapshot() {
+                    SoloResumeStore.save(snap)
+                }
+            }
             .onAppear {
                 guard !didStart else { return }
                 didStart = true
@@ -84,7 +116,12 @@ struct ContentView: View {
                     let isBest = RankingStore.shared.recordSolo(difficulty: diff, timeSec: time)
                     game?.soloWinResult = .init(difficulty: diff, timeSec: time, isBest: isBest)
                 }
-                game.startSolo(difficulty: initialDifficulty)
+                // 저장된 진행 판이 있으면 자동 시작하지 않고 이어/새로 선택을 받는다.
+                if let snap = SoloResumeStore.load() {
+                    pendingResume = snap
+                } else {
+                    game.startSolo(difficulty: initialDifficulty)
+                }
             }
     }
 
@@ -138,16 +175,16 @@ struct ContentView: View {
                     Text("홈")
                 }
                 .font(.system(size: 15, weight: .semibold))
-                .foregroundColor(Color(white: 0.62))
+                .foregroundColor(Theme.textSecondary)
                 .padding(.vertical, 6)
                 .padding(.horizontal, 11)
-                .background(RoundedRectangle(cornerRadius: 9).fill(Color(white: 0.14)))
+                .background(RoundedRectangle(cornerRadius: 9).fill(Theme.fill))
             }
             .buttonStyle(.plain)
             Spacer()
             Text(game.difficulty.rawValue)
                 .font(.system(size: 14, weight: .bold))
-                .foregroundColor(Color(white: 0.5))
+                .foregroundColor(Theme.textSecondary)
             Spacer()
             Button {
                 Haptics.tap()
@@ -155,9 +192,9 @@ struct ContentView: View {
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 16, weight: .bold))
-                    .foregroundColor(Color(white: 0.62))
+                    .foregroundColor(Theme.textSecondary)
                     .frame(width: 38, height: 32)
-                    .background(RoundedRectangle(cornerRadius: 9).fill(Color(white: 0.14)))
+                    .background(RoundedRectangle(cornerRadius: 9).fill(Theme.fill))
             }
             .buttonStyle(.plain)
             .accessibilityLabel("판 코드")
@@ -166,8 +203,10 @@ struct ContentView: View {
     }
 
     /// 홈(시작 화면)으로 — 세로 방향으로 되돌린 뒤 돌아간다.
+    /// 홈으로 나가면 진행 중 판은 버린다(이어하기는 "앱 종료 후 복원"용이지 홈 이탈 복원이 아니다).
     private func goHome() {
         Haptics.tap()
+        SoloResumeStore.clear()
         setAppOrientation(.portrait)
         onHome()
     }
@@ -201,8 +240,8 @@ struct ContentView: View {
                 .frame(width: dense ? 44 : 56, height: dense ? 36 : 50)
                 .background(
                     RoundedRectangle(cornerRadius: 10)
-                        .fill(Color(white: 0.20))
-                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(white: 0.34)))
+                        .fill(Theme.fillElevated)
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.border))
                 )
         }
         .buttonStyle(.plain)
@@ -224,7 +263,7 @@ struct ContentView: View {
             .padding(.vertical, dense ? 4 : 6)
             .background(Color.black)
             .clipShape(RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(white: 0.25), lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.fillElevated, lineWidth: 1))
     }
 
     // MARK: 얇은 헤더바 (최고급·가로 전용) — 홈·지뢰·얼굴·깃발·타이머·메뉴를 한 줄로
@@ -234,9 +273,9 @@ struct ContentView: View {
             Button(action: goHome) {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(Color(white: 0.62))
+                    .foregroundColor(Theme.textSecondary)
                     .frame(width: 34, height: 30)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(Color(white: 0.14)))
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Theme.fill))
             }
             .buttonStyle(.plain)
 
@@ -252,8 +291,8 @@ struct ContentView: View {
                 Text(face)
                     .font(.system(size: 20))
                     .frame(width: 42, height: 32)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(Color(white: 0.20))
-                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(white: 0.34))))
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Theme.fillElevated)
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.border)))
             }
             .buttonStyle(.plain)
 
@@ -264,14 +303,14 @@ struct ContentView: View {
             } label: {
                 Image(systemName: "flag.fill")
                     .font(.system(size: 15, weight: .bold))
-                    .foregroundColor(flagMode ? .white : Color(white: 0.5))
+                    .foregroundColor(flagMode ? .white : Theme.textSecondary)
                     .frame(width: 40, height: 32)
                     .background(RoundedRectangle(cornerRadius: 8).fill(flagMode
                         ? Color(red: 0.90, green: 0.30, blue: 0.24)
-                        : Color(white: 0.20)))
+                        : Theme.fillElevated))
                     .overlay(RoundedRectangle(cornerRadius: 8).stroke(flagMode
                         ? Color(red: 1.0, green: 0.55, blue: 0.45)
-                        : Color(white: 0.34), lineWidth: 1.5))
+                        : Theme.border, lineWidth: 1.5))
             }
             .buttonStyle(.plain)
             .accessibilityLabel(flagMode ? "깃발 모드 켜짐" : "깃발 모드 꺼짐")
@@ -284,14 +323,14 @@ struct ContentView: View {
             } label: {
                 Image(systemName: boardZoomed ? "minus.magnifyingglass" : "plus.magnifyingglass")
                     .font(.system(size: 14, weight: .bold))
-                    .foregroundColor(boardZoomed ? .white : Color(white: 0.5))
+                    .foregroundColor(boardZoomed ? .white : Theme.textSecondary)
                     .frame(width: 40, height: 32)
                     .background(RoundedRectangle(cornerRadius: 8).fill(boardZoomed
                         ? Color(red: 0.20, green: 0.45, blue: 0.85)
-                        : Color(white: 0.20)))
+                        : Theme.fillElevated))
                     .overlay(RoundedRectangle(cornerRadius: 8).stroke(boardZoomed
                         ? Color(red: 0.45, green: 0.65, blue: 1.0)
-                        : Color(white: 0.34), lineWidth: 1.5))
+                        : Theme.border, lineWidth: 1.5))
             }
             .buttonStyle(.plain)
             .accessibilityLabel(boardZoomed ? "확대 끄기" : "확대 보기")
@@ -307,9 +346,9 @@ struct ContentView: View {
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 14, weight: .bold))
-                    .foregroundColor(Color(white: 0.62))
+                    .foregroundColor(Theme.textSecondary)
                     .frame(width: 34, height: 30)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(Color(white: 0.14)))
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Theme.fill))
             }
             .buttonStyle(.plain)
             .accessibilityLabel("판 코드")
@@ -325,13 +364,140 @@ struct ContentView: View {
             .frame(height: 30)
             .background(Color.black)
             .clipShape(RoundedRectangle(cornerRadius: 5))
-            .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color(white: 0.25), lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 5).stroke(Theme.fillElevated, lineWidth: 1))
     }
 
     // MARK: 보드
 
     private var boardArea: some View {
-        BoardView(game: game, flagMode: flagMode, zoomedIn: $boardZoomed)
+        BoardView(game: game, flagMode: flagMode, zoomedIn: $boardZoomed,
+                  probeMode: probing, onProbe: handleProbe)
+    }
+
+    // MARK: 자동깃발(아이템)
+
+    /// 발동 중 숫자칸을 탭하면 호출 — 주변 지뢰 자동 깃발을 시도하고 발동을 끈다.
+    private func handleProbe(_ r: Int, _ c: Int) {
+        let used = game.useAutoFlag(r, c)
+        probing = false
+        if used { Haptics.notify(.success) } else { Haptics.tap() }
+    }
+
+    /// 아이템 버튼/손잡이 탭 — 티켓이 있으면 발동 대기(probing)를 켜고 서랍은 닫는다. 다시 누르면 취소.
+    private func toggleProbing() {
+        Haptics.tap()
+        if probing { probing = false; return }
+        guard game.autoFlagTickets > 0, game.state == .playing else { return }
+        probing = true
+        drawerOpen = false
+    }
+
+    /// 어떤 팝업이 떠 있으면 아이템 컨트롤은 숨긴다(팝업과 겹치지 않게).
+    private var anyPopupShowing: Bool {
+        showLossPopup || showWinPopup || pendingResume != nil
+    }
+
+    /// 아이템 버튼(공유 비주얼) — 깃발 아이콘 + 남은 개수. 발동 중엔 강조 표시.
+    @ViewBuilder
+    private func itemButton(dense: Bool) -> some View {
+        let disabled = game.autoFlagTickets <= 0 || game.state != .playing
+        Button {
+            toggleProbing()
+        } label: {
+            HStack(spacing: dense ? 6 : 8) {
+                Image(systemName: "flag.fill")
+                    .font(.system(size: dense ? 16 : 18, weight: .bold))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("자동깃발")
+                        .font(.system(size: dense ? 11 : 13, weight: .bold))
+                    Text(probing ? "숫자칸 선택" : "남은 \(game.autoFlagTickets)개")
+                        .font(.system(size: dense ? 9 : 11, weight: .medium))
+                        .opacity(0.85)
+                }
+            }
+            .foregroundColor(probing ? .white : (disabled ? Theme.textTertiary : Theme.text))
+            .padding(.horizontal, dense ? 12 : 16)
+            .padding(.vertical, dense ? 8 : 11)
+            .background(
+                Capsule()
+                    .fill(probing ? itemAccent : Theme.fill)
+                    .overlay(Capsule().stroke(
+                        probing ? Color.white.opacity(0.85)
+                                : itemAccent.opacity(disabled ? 0.0 : 0.55),
+                        lineWidth: probing ? 2 : 1.5))
+            )
+            .shadow(color: probing ? itemAccent.opacity(0.6) : .clear, radius: 8)
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled && !probing)
+        .animation(.easeInOut(duration: 0.15), value: probing)
+        .animation(.easeInOut(duration: 0.15), value: game.autoFlagTickets)
+    }
+
+    /// 초급·중급: 화면 우측 하단에 떠 있는 아이템 버튼 (가운데 안내문구와 겹치지 않게 코너에 둔다)
+    private var bottomFloatingItem: some View {
+        itemButton(dense: false)
+            .padding(.trailing, 14)
+            .padding(.bottom, 52)
+    }
+
+    /// 고급·최고급: 오른쪽 가장자리 탭(서랍). 탭을 누르면 아이템이 슬라이드로 나오고, 아이템을 눌러 발동한다.
+    private var edgeDrawer: some View {
+        HStack(spacing: 0) {
+            if drawerOpen {
+                itemButton(dense: true)
+                    .padding(8)
+                    .background(
+                        RoundedRectangle(cornerRadius: 16)
+                            .fill(Theme.surface)
+                            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.border, lineWidth: 1))
+                            .shadow(color: .black.opacity(0.25), radius: 8, x: -2, y: 2)
+                    )
+                    .padding(.trailing, 2)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+            // 가장자리 손잡이 — 발동 중이면 취소, 아니면 서랍 열고닫기
+            Button {
+                Haptics.tap()
+                if probing { probing = false } else { drawerOpen.toggle() }
+            } label: {
+                VStack(spacing: 3) {
+                    Image(systemName: drawerHandleIcon)
+                        .font(.system(size: 12, weight: .black))
+                    if !probing && game.autoFlagTickets > 0 {
+                        Text("\(game.autoFlagTickets)")
+                            .font(.system(size: 10, weight: .heavy, design: .rounded))
+                    }
+                }
+                .foregroundColor(.white)
+                .frame(width: 18, height: 84)
+                .background(
+                    UnevenRoundedRectangle(topLeadingRadius: 12, bottomLeadingRadius: 12)
+                        .fill(probing ? itemAccent : itemAccent.opacity(0.9))
+                        .shadow(color: .black.opacity(0.35), radius: 4, x: -2, y: 0)
+                )
+            }
+            .buttonStyle(.plain)
+        }
+        .offset(y: drawerOffsetY + drawerDrag)
+        // 손잡이를 위아래로 드래그해 위치 이동 (탭은 그대로 열고닫기로 동작)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 8)
+                .updating($drawerDrag) { value, state, _ in
+                    state = value.translation.height
+                }
+                .onEnded { value in
+                    let limit = UIScreen.main.bounds.height / 2 - 110
+                    drawerOffsetY = min(max(drawerOffsetY + value.translation.height, -limit), limit)
+                }
+        )
+        .animation(.easeInOut(duration: 0.2), value: drawerOpen)
+        .animation(.easeInOut(duration: 0.15), value: probing)
+    }
+
+    private var drawerHandleIcon: String {
+        if probing { return "xmark" }                       // 발동 중 → 취소
+        return drawerOpen ? "chevron.right" : "chevron.left"
     }
 
     /// 확대 버튼 — 켜면 보드를 키워서 보고, 드래그로 이동할 수 있다. (이모지 옆에 위치)
@@ -342,17 +508,17 @@ struct ContentView: View {
         } label: {
             Image(systemName: boardZoomed ? "minus.magnifyingglass" : "plus.magnifyingglass")
                 .font(.system(size: dense ? 16 : 20, weight: .bold))
-                .foregroundColor(boardZoomed ? .white : Color(white: 0.5))
+                .foregroundColor(boardZoomed ? .white : Theme.textSecondary)
                 .frame(width: dense ? 44 : 50, height: dense ? 36 : 50)
                 .background(
                     RoundedRectangle(cornerRadius: 10).fill(boardZoomed
                         ? Color(red: 0.20, green: 0.45, blue: 0.85)
-                        : Color(white: 0.20))
+                        : Theme.fillElevated)
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 10).stroke(boardZoomed
                         ? Color(red: 0.45, green: 0.65, blue: 1.0)
-                        : Color(white: 0.34),
+                        : Theme.border,
                         lineWidth: 1.5)
                 )
         }
@@ -369,17 +535,17 @@ struct ContentView: View {
         } label: {
             Image(systemName: "flag.fill")
                 .font(.system(size: dense ? 16 : 22, weight: .bold))
-                .foregroundColor(flagMode ? .white : Color(white: 0.5))
+                .foregroundColor(flagMode ? .white : Theme.textSecondary)
                 .frame(width: dense ? 44 : 50, height: dense ? 36 : 50)
                 .background(
                     RoundedRectangle(cornerRadius: 10).fill(flagMode
                         ? Color(red: 0.90, green: 0.30, blue: 0.24)
-                        : Color(white: 0.20))
+                        : Theme.fillElevated)
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 10).stroke(flagMode
                         ? Color(red: 1.0, green: 0.55, blue: 0.45)
-                        : Color(white: 0.34),
+                        : Theme.border,
                         lineWidth: 1.5)
                 )
                 .shadow(color: flagMode
@@ -406,7 +572,9 @@ struct ContentView: View {
             case .lost:
                 Text("💥 지뢰를 밟았어요. 얼굴을 눌러 다시 도전!")
             default:
-                if flagMode {
+                if probing {
+                    Text("🚩 자동깃발 · 숫자칸을 선택하면 주변 지뢰에 깃발을 꽂아요")
+                } else if flagMode {
                     Text("🚩 깃발 모드 · 탭: 깃발 꽂기 · 길게 누르기: 칸 열기")
                 } else {
                     Text("탭: 칸 열기 · 길게 누르기: 깃발 · 숫자 탭: 주변 일괄 열기")
@@ -414,10 +582,88 @@ struct ContentView: View {
             }
         }
         .font(.system(size: isDenseLayout ? 11 : 13, weight: .medium))
-        .foregroundColor(Color(white: 0.62))
+        .foregroundColor(Theme.textSecondary)
         .multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: contentMaxWidth)
+    }
+
+    // MARK: 이어하기 팝업 (앱 종료 후 복원)
+
+    /// 저장된 진행 판으로 그대로 이어서 시작한다.
+    private func resumeSaved() {
+        guard let snap = pendingResume else { return }
+        flagMode = false
+        game.restore(from: snap)
+        setAppOrientation(game.difficulty.prefersLandscape ? .landscapeRight : .portrait)
+        SoloResumeStore.clear()   // 복원으로 소비 — 다음 백그라운드에서 다시 저장된다
+        pendingResume = nil
+    }
+
+    /// 저장된 판을 버리고 (이번에 고른 난이도로) 새 판을 시작한다.
+    private func discardSavedAndStartNew() {
+        SoloResumeStore.clear()
+        pendingResume = nil
+        game.startSolo(difficulty: initialDifficulty)
+    }
+
+    private var resumePopup: some View {
+        let diffName = pendingResume.flatMap { Difficulty(rawValue: $0.difficulty)?.rawValue } ?? ""
+        let secs = pendingResume?.elapsed ?? 0
+        let accentGreen = Color(red: 0.20, green: 0.55, blue: 0.40)
+        return ZStack {
+            Color.black.opacity(0.6).ignoresSafeArea()
+
+            VStack(spacing: 14) {
+                Text("⏸️").font(.system(size: 50))
+                Text("이어서 할까요?")
+                    .font(.system(size: 21, weight: .bold))
+                    .foregroundColor(Theme.text)
+                Text("\(diffName) · \(secs)초까지 진행한 판이 있어요.")
+                    .font(.system(size: 14))
+                    .foregroundColor(Theme.textSecondary)
+                    .multilineTextAlignment(.center)
+
+                Button {
+                    Haptics.tap()
+                    resumeSaved()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.uturn.backward")
+                        Text("이어서 하기")
+                    }
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 50)
+                    .background(RoundedRectangle(cornerRadius: 12).fill(accentGreen))
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 6)
+
+                Button {
+                    Haptics.tap()
+                    discardSavedAndStartNew()
+                } label: {
+                    Text("새로 하기")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundColor(Theme.text)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 50)
+                        .background(RoundedRectangle(cornerRadius: 12).fill(Theme.fillElevated))
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(26)
+            .frame(maxWidth: 300)
+            .background(
+                RoundedRectangle(cornerRadius: 20)
+                    .fill(Theme.fill)
+                    .overlay(RoundedRectangle(cornerRadius: 20).stroke(Theme.fillElevated, lineWidth: 1))
+            )
+            .padding(36)
+        }
+        .transition(.opacity)
     }
 
     // MARK: 패배 팝업 (재시도)
@@ -431,12 +677,12 @@ struct ContentView: View {
                 Text("💥").font(.system(size: 54))
                 Text("지뢰를 밟았어요!")
                     .font(.system(size: 21, weight: .bold))
-                    .foregroundColor(.white)
+                    .foregroundColor(Theme.text)
                 Text(game.canContinue
                      ? "이어서 계속하거나, 새로운 판으로 다시 시작할 수 있어요."
                      : "새로운 판으로 다시 시작할까요?")
                     .font(.system(size: 14))
-                    .foregroundColor(Color(white: 0.6))
+                    .foregroundColor(Theme.textSecondary)
                     .multilineTextAlignment(.center)
 
                 // 이어하기 — 밟은 지뢰는 깃발로 표시되고 그대로 이어서 진행한다.
@@ -464,7 +710,7 @@ struct ContentView: View {
 
                     Text("이어한 판은 최고기록·랭킹에 기록되지 않아요.")
                         .font(.system(size: 11))
-                        .foregroundColor(Color(white: 0.45))
+                        .foregroundColor(Theme.textTertiary)
                         .multilineTextAlignment(.center)
                 }
 
@@ -490,7 +736,7 @@ struct ContentView: View {
                 } label: {
                     Text("보드 보기")
                         .font(.system(size: 14, weight: .medium))
-                        .foregroundColor(Color(white: 0.6))
+                        .foregroundColor(Theme.textSecondary)
                 }
                 .buttonStyle(.plain)
             }
@@ -498,8 +744,8 @@ struct ContentView: View {
             .frame(maxWidth: 300)
             .background(
                 RoundedRectangle(cornerRadius: 20)
-                    .fill(Color(white: 0.15))
-                    .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color(white: 0.28), lineWidth: 1))
+                    .fill(Theme.fill)
+                    .overlay(RoundedRectangle(cornerRadius: 20).stroke(Theme.fillElevated, lineWidth: 1))
             )
             .padding(36)
         }
@@ -520,12 +766,12 @@ struct ContentView: View {
                 Text("🎉").font(.system(size: 54))
                 Text("클리어!")
                     .font(.system(size: 22, weight: .heavy, design: .rounded))
-                    .foregroundColor(.white)
+                    .foregroundColor(Theme.text)
 
                 // 이번 기록 시간
                 Text(winTimeLabel(result?.timeSec ?? game.elapsed))
                     .font(.system(size: 40, weight: .heavy, design: .rounded))
-                    .foregroundColor(.white)
+                    .foregroundColor(Theme.text)
 
                 // 신기록 여부
                 if result?.isBest == true {
@@ -537,7 +783,7 @@ struct ContentView: View {
                 } else if let d = result?.difficulty, let best = RankingStore.shared.bestLocal(d) {
                     Text("내 최고 \(winTimeLabel(best))")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(Color(white: 0.6))
+                        .foregroundColor(Theme.textSecondary)
                 }
 
                 // 전체 등수
@@ -547,7 +793,7 @@ struct ContentView: View {
                             ProgressView().tint(gold).scaleEffect(0.8)
                             Text("등수 집계 중…")
                                 .font(.system(size: 14, weight: .semibold))
-                                .foregroundColor(Color(white: 0.6))
+                                .foregroundColor(Theme.textSecondary)
                         }
                     } else if let rank = winRank {
                         Text("🏅 전체 \(rank)등")
@@ -556,7 +802,7 @@ struct ContentView: View {
                     } else {
                         Text("전체 등수는 온라인 연결 시 표시돼요")
                             .font(.system(size: 12))
-                            .foregroundColor(Color(white: 0.45))
+                            .foregroundColor(Theme.textTertiary)
                             .multilineTextAlignment(.center)
                     }
                 }
@@ -591,10 +837,10 @@ struct ContentView: View {
                         Text("홈으로")
                     }
                     .font(.system(size: 17, weight: .semibold))
-                    .foregroundColor(.white)
+                    .foregroundColor(Theme.text)
                     .frame(maxWidth: .infinity)
                     .frame(height: 50)
-                    .background(RoundedRectangle(cornerRadius: 12).fill(Color(white: 0.25)))
+                    .background(RoundedRectangle(cornerRadius: 12).fill(Theme.fillElevated))
                 }
                 .buttonStyle(.plain)
 
@@ -603,7 +849,7 @@ struct ContentView: View {
                 } label: {
                     Text("결과 보기")
                         .font(.system(size: 14, weight: .medium))
-                        .foregroundColor(Color(white: 0.6))
+                        .foregroundColor(Theme.textSecondary)
                 }
                 .buttonStyle(.plain)
                 .padding(.top, 2)
@@ -612,7 +858,7 @@ struct ContentView: View {
             .frame(maxWidth: 300)
             .background(
                 RoundedRectangle(cornerRadius: 20)
-                    .fill(Color(white: 0.15))
+                    .fill(Theme.fill)
                     .overlay(RoundedRectangle(cornerRadius: 20).stroke(gold.opacity(0.4), lineWidth: 1))
             )
             .padding(36)
@@ -638,17 +884,17 @@ private struct BoardCodeSheet: View {
     @State private var loadError = false
     @State private var copied = false
 
-    private let sheetBackground = Color(red: 0.10, green: 0.11, blue: 0.13)
+    private let sheetBackground = Theme.surface
 
     var body: some View {
         VStack(spacing: 18) {
             VStack(spacing: 4) {
                 Text("판 코드")
                     .font(.system(size: 18, weight: .bold))
-                    .foregroundColor(.white)
+                    .foregroundColor(Theme.text)
                 Text("코드를 공유하면 상대도 같은 판을 풀 수 있어요")
                     .font(.system(size: 12))
-                    .foregroundColor(Color(white: 0.55))
+                    .foregroundColor(Theme.textSecondary)
                     .multilineTextAlignment(.center)
             }
             .padding(.top, 20)
@@ -658,20 +904,20 @@ private struct BoardCodeSheet: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("이 판")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(Color(white: 0.5))
+                        .foregroundColor(Theme.textSecondary)
                     Text(code ?? "—")
                         .font(.system(size: 22, weight: .bold, design: .monospaced))
-                        .foregroundColor(.white)
+                        .foregroundColor(Theme.text)
                         .textSelection(.enabled)
                 }
                 Spacer()
                 Button { copyCode() } label: {
                     Image(systemName: copied ? "checkmark" : "doc.on.doc")
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(.white)
+                        .foregroundColor(Theme.text)
                         .frame(width: 44, height: 38)
                         .background(RoundedRectangle(cornerRadius: 9)
-                            .fill(copied ? Color(red: 0.20, green: 0.65, blue: 0.35) : Color(white: 0.24)))
+                            .fill(copied ? Color(red: 0.20, green: 0.65, blue: 0.35) : Theme.fillElevated))
                 }
                 .buttonStyle(.plain)
                 .disabled(code == nil)
@@ -691,28 +937,28 @@ private struct BoardCodeSheet: View {
                 .buttonStyle(.plain)
             }
             .padding(12)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Color(white: 0.16)))
+            .background(RoundedRectangle(cornerRadius: 12).fill(Theme.fill))
 
             // 코드 입력 → 같은 판 불러오기
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
                     TextField("", text: $input,
-                              prompt: Text("코드 입력 (예: I-3F8A2C)").foregroundColor(Color(white: 0.4)))
+                              prompt: Text("코드 입력 (예: I-3F8A2C)").foregroundColor(Theme.textTertiary))
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.characters)
                         .font(.system(size: 15, design: .monospaced))
-                        .foregroundColor(.white)
+                        .foregroundColor(Theme.text)
                         .padding(.horizontal, 12)
                         .frame(height: 44)
-                        .background(RoundedRectangle(cornerRadius: 10).fill(Color(white: 0.08)))
+                        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.bg))
                         .overlay(RoundedRectangle(cornerRadius: 10)
-                            .stroke(loadError ? Color(red: 1.0, green: 0.45, blue: 0.45) : Color(white: 0.28), lineWidth: 1))
+                            .stroke(loadError ? Color(red: 1.0, green: 0.45, blue: 0.45) : Theme.fillElevated, lineWidth: 1))
                         .onSubmit { load() }
                     Button("불러오기", action: load)
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(.white)
+                        .foregroundColor(Theme.text)
                         .frame(width: 78, height: 44)
-                        .background(RoundedRectangle(cornerRadius: 10).fill(Color(white: 0.24)))
+                        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.fillElevated))
                         .buttonStyle(.plain)
                         .disabled(input.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
@@ -728,7 +974,6 @@ private struct BoardCodeSheet: View {
         .padding(.horizontal, 20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(sheetBackground.ignoresSafeArea())
-        .preferredColorScheme(.dark)
     }
 
     private func copyCode() {
@@ -752,5 +997,4 @@ private struct BoardCodeSheet: View {
 
 #Preview {
     ContentView()
-        .preferredColorScheme(.dark)
 }

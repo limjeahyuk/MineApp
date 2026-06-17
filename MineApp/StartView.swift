@@ -32,6 +32,8 @@ enum GameLaunch: Identifiable {
 /// 앱 루트 — 시작 페이지와 각 게임 화면(혼자·대전·멀티)을 전환한다.
 struct RootView: View {
     @State private var launch: GameLaunch? = nil
+    /// 사용자가 고른 화면 테마. 루트에서 적용하면 시트를 포함한 앱 전체에 반영된다.
+    @ObservedObject private var theme = ThemeManager.shared
 
     var body: some View {
         ZStack {
@@ -43,6 +45,8 @@ struct RootView: View {
                     .transition(.opacity)
             }
         }
+        // system이면 nil → 기기 설정을 따르고, light/dark면 그 모드로 고정한다.
+        .preferredColorScheme(theme.mode.colorScheme)
     }
 
     @ViewBuilder
@@ -92,22 +96,25 @@ struct StartView: View {
     /// 환경설정 시트 표시 여부
     @State private var showSettings = false
 
-    private let appBackground = Color(red: 0.07, green: 0.08, blue: 0.10)
+    private let appBackground = Theme.bg
     private let contentMaxWidth: CGFloat = 460
 
     var body: some View {
-        ScrollView(showsIndicators: false) {
-            VStack(spacing: 16) {
-                titleBlock
-                    .padding(.bottom, 6)
-                modeCards
-                iconRow
+        GeometryReader { geo in
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 16) {
+                    titleBlock
+                        .padding(.bottom, 24)
+                    modeCards
+                    iconRow
+                }
+                .frame(maxWidth: contentMaxWidth)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 24)
+                .frame(maxWidth: .infinity)
+                // 콘텐츠를 화면 세로 중앙에 정렬한다(짧으면 가운데, 길면 스크롤).
+                .frame(minHeight: geo.size.height)
             }
-            .frame(maxWidth: contentMaxWidth)
-            .padding(.horizontal, 20)
-            .padding(.top, 44)
-            .padding(.bottom, 24)
-            .frame(maxWidth: .infinity)
         }
         .background(appBackground.ignoresSafeArea())
         .sheet(isPresented: $showProfile) {
@@ -176,21 +183,21 @@ struct StartView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title)
                         .font(.system(size: 20, weight: .bold))
-                        .foregroundColor(.white)
+                        .foregroundColor(Theme.text)
                     Text(subtitle)
                         .font(.system(size: 13, weight: .medium))
-                        .foregroundColor(Color(white: 0.6))
+                        .foregroundColor(Theme.textSecondary)
                 }
                 Spacer()
                 Image(systemName: "chevron.right")
                     .font(.system(size: 15, weight: .bold))
-                    .foregroundColor(Color(white: 0.4))
+                    .foregroundColor(Theme.textTertiary)
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 20)
             .background(
                 RoundedRectangle(cornerRadius: 18)
-                    .fill(Color(white: 0.13))
+                    .fill(Theme.fill)
                     .overlay(RoundedRectangle(cornerRadius: 18)
                         .stroke(color.opacity(0.4), lineWidth: 1))
             )
@@ -202,7 +209,7 @@ struct StartView: View {
 
     private var iconRow: some View {
         HStack(spacing: 12) {
-            iconButton(systemName: "graduationcap.fill", label: "공략") { showTutorial = true }
+            iconButton(systemName: "book.fill", label: "가이드") { showTutorial = true }
             iconButton(systemName: "trophy.fill", label: "랭킹") { showRanking = true }
             iconButton(systemName: "person.fill", label: "내 정보") { showProfile = true }
             iconButton(systemName: "gearshape.fill", label: "설정") { showSettings = true }
@@ -218,12 +225,12 @@ struct StartView: View {
             VStack(spacing: 6) {
                 Image(systemName: systemName)
                     .font(.system(size: 18, weight: .semibold))
-                    .foregroundColor(Color(white: 0.75))
+                    .foregroundColor(Theme.textSecondary)
                     .frame(width: 46, height: 46)
-                    .background(Circle().fill(Color(white: 0.14)))
+                    .background(Circle().fill(Theme.fill))
                 Text(label)
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(Color(white: 0.55))
+                    .foregroundColor(Theme.textSecondary)
             }
             .frame(maxWidth: .infinity)
         }
@@ -237,10 +244,10 @@ struct StartView: View {
             Text("💣").font(.system(size: 52))
             Text("지뢰 찾기")
                 .font(.system(size: 30, weight: .heavy, design: .rounded))
-                .foregroundColor(.white)
+                .foregroundColor(Theme.text)
             Text("플레이 모드를 선택하세요")
                 .font(.system(size: 14, weight: .medium))
-                .foregroundColor(Color(white: 0.55))
+                .foregroundColor(Theme.textSecondary)
         }
     }
 }
@@ -254,7 +261,7 @@ private struct MultiMenuSheet: View {
     /// 친구와 대전(방 코드) 시트 표시 여부
     @State private var showFriend = false
 
-    private let sheetBackground = Color(red: 0.10, green: 0.11, blue: 0.13)
+    private let sheetBackground = Theme.surface
 
     /// 시작 전 난이도 선택이 필요한 멀티 모드
     enum Mode: Int, Identifiable, CaseIterable {
@@ -268,8 +275,8 @@ private struct MultiMenuSheet: View {
         }
         var subtitle: String {
             switch self {
-            case .multiplayer: return "온라인 동시 레이스"
-            case .bot:         return "스피드·지뢰 대결"
+            case .multiplayer: return "레이스·지뢰·합동"
+            case .bot:         return "스피드·지뢰·합동"
             }
         }
         var icon: String {
@@ -303,7 +310,6 @@ private struct MultiMenuSheet: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(sheetBackground.ignoresSafeArea())
-        .preferredColorScheme(.dark)
         .sheet(item: $pickerFor) { mode in
             DifficultyPicker(title: mode.title, showRule: true) { d, rule in
                 pickerFor = nil
@@ -329,10 +335,10 @@ private struct MultiMenuSheet: View {
         VStack(spacing: 4) {
             Text("멀티 플레이")
                 .font(.system(size: 18, weight: .bold))
-                .foregroundColor(.white)
+                .foregroundColor(Theme.text)
             Text("대전 방식을 선택하세요")
                 .font(.system(size: 13))
-                .foregroundColor(Color(white: 0.55))
+                .foregroundColor(Theme.textSecondary)
         }
     }
 
@@ -350,7 +356,7 @@ private struct MultiMenuSheet: View {
                     .foregroundColor(.white)
                 Text(mode.subtitle)
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(Color(white: 0.9))
+                    .foregroundColor(.white.opacity(0.9))
             }
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity)
@@ -376,12 +382,12 @@ private struct MultiMenuSheet: View {
                         .foregroundColor(.white)
                     Text("방 코드로 초대 · 실시간 대결")
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(Color(white: 0.9))
+                        .foregroundColor(.white.opacity(0.9))
                 }
                 Spacer()
                 Image(systemName: "chevron.right")
                     .font(.system(size: 13, weight: .bold))
-                    .foregroundColor(Color(white: 0.85))
+                    .foregroundColor(.white.opacity(0.9))
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
@@ -398,7 +404,7 @@ private struct DifficultyPicker: View {
     let onPick: (Difficulty, RaceRule) -> Void
 
     @State private var rule: RaceRule = .speed
-    private let sheetBackground = Color(red: 0.10, green: 0.11, blue: 0.13)
+    private let sheetBackground = Theme.surface
     private let accent = Color(red: 0.20, green: 0.62, blue: 0.50)
 
     var body: some View {
@@ -406,10 +412,10 @@ private struct DifficultyPicker: View {
             VStack(spacing: 4) {
                 Text(title)
                     .font(.system(size: 18, weight: .bold))
-                    .foregroundColor(.white)
+                    .foregroundColor(Theme.text)
                 Text(showRule ? "규칙과 난이도를 선택하세요" : "난이도를 선택하세요")
                     .font(.system(size: 13))
-                    .foregroundColor(Color(white: 0.55))
+                    .foregroundColor(Theme.textSecondary)
             }
             .padding(.top, 22)
             .padding(.bottom, 16)
@@ -429,19 +435,19 @@ private struct DifficultyPicker: View {
                         HStack {
                             Text(d.rawValue)
                                 .font(.system(size: 17, weight: .bold))
-                                .foregroundColor(.white)
+                                .foregroundColor(Theme.text)
                             Spacer()
                             Text("\(d.rows)×\(d.cols) · 지뢰 \(d.mineCount)")
                                 .font(.system(size: 13, weight: .medium))
-                                .foregroundColor(Color(white: 0.55))
+                                .foregroundColor(Theme.textSecondary)
                             Image(systemName: "chevron.right")
                                 .font(.system(size: 13, weight: .bold))
-                                .foregroundColor(Color(white: 0.4))
+                                .foregroundColor(Theme.textTertiary)
                                 .padding(.leading, 4)
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 15)
-                        .background(RoundedRectangle(cornerRadius: 12).fill(Color(white: 0.16)))
+                        .background(RoundedRectangle(cornerRadius: 12).fill(Theme.fill))
                     }
                     .buttonStyle(.plain)
                 }
@@ -452,13 +458,12 @@ private struct DifficultyPicker: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(sheetBackground.ignoresSafeArea())
-        .preferredColorScheme(.dark)
     }
 
     /// 승리 규칙 선택 (스피드 / 지뢰 대결)
     private var rulePicker: some View {
         HStack(spacing: 8) {
-            ForEach([RaceRule.speed, RaceRule.score], id: \.rawValue) { r in
+            ForEach(RaceRule.allCases, id: \.rawValue) { r in
                 Button {
                     Haptics.tap()
                     rule = r
@@ -469,12 +474,15 @@ private struct DifficultyPicker: View {
                         Text(r.subtitle)
                             .font(.system(size: 10, weight: .medium))
                             .opacity(0.85)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.center)
+                            .minimumScaleFactor(0.8)
                     }
-                    .foregroundColor(rule == r ? .white : Color(white: 0.6))
-                    .frame(maxWidth: .infinity)
+                    .foregroundColor(rule == r ? .white : Theme.textSecondary)
+                    .frame(maxWidth: .infinity, minHeight: 58)
                     .padding(.vertical, 10)
                     .background(RoundedRectangle(cornerRadius: 10)
-                        .fill(rule == r ? accent : Color(white: 0.16)))
+                        .fill(rule == r ? accent : Theme.fill))
                 }
                 .buttonStyle(.plain)
             }
@@ -489,7 +497,7 @@ private struct FriendRoomSheet: View {
 
     @State private var code = ""
     @State private var rule: RaceRule = .speed
-    private let sheetBackground = Color(red: 0.10, green: 0.11, blue: 0.13)
+    private let sheetBackground = Theme.surface
     private let accent = Color(red: 0.55, green: 0.35, blue: 0.85)
     private var normalized: String { RoomCode.normalize(code) }
 
@@ -508,17 +516,16 @@ private struct FriendRoomSheet: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(sheetBackground.ignoresSafeArea())
-        .preferredColorScheme(.dark)
     }
 
     private var header: some View {
         VStack(spacing: 4) {
             Text("친구와 대전")
                 .font(.system(size: 18, weight: .bold))
-                .foregroundColor(.white)
+                .foregroundColor(Theme.text)
             Text("방을 만들어 코드를 공유하거나, 받은 코드로 참가하세요")
                 .font(.system(size: 13))
-                .foregroundColor(Color(white: 0.55))
+                .foregroundColor(Theme.textSecondary)
                 .multilineTextAlignment(.center)
         }
     }
@@ -537,19 +544,19 @@ private struct FriendRoomSheet: View {
                     HStack {
                         Text(d.rawValue)
                             .font(.system(size: 16, weight: .bold))
-                            .foregroundColor(.white)
+                            .foregroundColor(Theme.text)
                         Spacer()
                         Text("\(d.rows)×\(d.cols) · 지뢰 \(d.mineCount)")
                             .font(.system(size: 12, weight: .medium))
-                            .foregroundColor(Color(white: 0.55))
+                            .foregroundColor(Theme.textSecondary)
                         Image(systemName: "chevron.right")
                             .font(.system(size: 12, weight: .bold))
-                            .foregroundColor(Color(white: 0.4))
+                            .foregroundColor(Theme.textTertiary)
                             .padding(.leading, 4)
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 13)
-                    .background(RoundedRectangle(cornerRadius: 12).fill(Color(white: 0.16)))
+                    .background(RoundedRectangle(cornerRadius: 12).fill(Theme.fill))
                 }
                 .buttonStyle(.plain)
             }
@@ -562,15 +569,15 @@ private struct FriendRoomSheet: View {
         VStack(alignment: .leading, spacing: 10) {
             sectionLabel("코드로 참가", systemImage: "arrow.right.circle.fill")
             TextField("", text: Binding(get: { code }, set: { code = RoomCode.normalize($0) }),
-                      prompt: Text("방 코드 입력 (예: ABC234)").foregroundColor(Color(white: 0.4)))
+                      prompt: Text("방 코드 입력 (예: ABC234)").foregroundColor(Theme.textTertiary))
                 .font(.system(size: 20, weight: .bold, design: .monospaced))
-                .foregroundColor(.white)
+                .foregroundColor(Theme.text)
                 .tracking(4)
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.characters)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 14)
-                .background(RoundedRectangle(cornerRadius: 12).fill(Color(white: 0.16)))
+                .background(RoundedRectangle(cornerRadius: 12).fill(Theme.fill))
 
             Button {
                 Haptics.tap()
@@ -581,7 +588,7 @@ private struct FriendRoomSheet: View {
                     .foregroundColor(.white)
                     .frame(maxWidth: .infinity).frame(height: 50)
                     .background(RoundedRectangle(cornerRadius: 12)
-                        .fill(normalized.count >= 4 ? accent : Color(white: 0.2)))
+                        .fill(normalized.count >= 4 ? accent : Theme.fillElevated))
             }
             .buttonStyle(.plain)
             .disabled(normalized.count < 4)
@@ -591,7 +598,7 @@ private struct FriendRoomSheet: View {
     /// 승리 규칙 선택 (스피드 / 지뢰 사냥)
     private var rulePicker: some View {
         HStack(spacing: 8) {
-            ForEach([RaceRule.speed, RaceRule.score], id: \.rawValue) { r in
+            ForEach(RaceRule.allCases, id: \.rawValue) { r in
                 Button {
                     Haptics.tap()
                     rule = r
@@ -602,12 +609,15 @@ private struct FriendRoomSheet: View {
                         Text(r.subtitle)
                             .font(.system(size: 10, weight: .medium))
                             .opacity(0.85)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.center)
+                            .minimumScaleFactor(0.8)
                     }
-                    .foregroundColor(rule == r ? .white : Color(white: 0.6))
-                    .frame(maxWidth: .infinity)
+                    .foregroundColor(rule == r ? .white : Theme.textSecondary)
+                    .frame(maxWidth: .infinity, minHeight: 58)
                     .padding(.vertical, 10)
                     .background(RoundedRectangle(cornerRadius: 10)
-                        .fill(rule == r ? accent : Color(white: 0.16)))
+                        .fill(rule == r ? accent : Theme.fill))
                 }
                 .buttonStyle(.plain)
             }
@@ -617,11 +627,11 @@ private struct FriendRoomSheet: View {
     private func sectionLabel(_ text: String, systemImage: String) -> some View {
         Label(text, systemImage: systemImage)
             .font(.system(size: 14, weight: .bold))
-            .foregroundColor(.white)
+            .foregroundColor(Theme.text)
     }
 
     private var divider: some View {
-        Rectangle().fill(Color(white: 0.2)).frame(height: 1)
+        Rectangle().fill(Theme.fillElevated).frame(height: 1)
     }
 }
 
@@ -632,7 +642,7 @@ private struct ProfileView: View {
     let onClose: () -> Void
     @ObservedObject private var store = RankingStore.shared
 
-    private let sheetBackground = Color(red: 0.10, green: 0.11, blue: 0.13)
+    private let sheetBackground = Theme.surface
 
     var body: some View {
         NavigationStack {
@@ -656,23 +666,22 @@ private struct ProfileView: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
     }
 
     private var profileHeader: some View {
         VStack(spacing: 10) {
             ZStack {
-                Circle().fill(Color(white: 0.16)).frame(width: 72, height: 72)
+                Circle().fill(Theme.fill).frame(width: 72, height: 72)
                 Image(systemName: "person.fill")
                     .font(.system(size: 32, weight: .semibold))
-                    .foregroundColor(Color(white: 0.8))
+                    .foregroundColor(Theme.text)
             }
             Text(store.nickname)
                 .font(.system(size: 20, weight: .bold))
-                .foregroundColor(.white)
+                .foregroundColor(Theme.text)
             Text("닉네임은 환경설정에서 변경할 수 있어요")
                 .font(.system(size: 12))
-                .foregroundColor(Color(white: 0.5))
+                .foregroundColor(Theme.textSecondary)
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 8)
@@ -683,33 +692,33 @@ private struct ProfileView: View {
             HStack {
                 Text("난이도별 기록")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(Color(white: 0.5))
+                    .foregroundColor(Theme.textSecondary)
                 Spacer()
             }
             ForEach(Difficulty.allCases) { d in
                 HStack(spacing: 12) {
                     Text(d.rawValue)
                         .font(.system(size: 16, weight: .bold))
-                        .foregroundColor(.white)
+                        .foregroundColor(Theme.text)
                     Spacer()
                     VStack(alignment: .trailing, spacing: 2) {
                         if let best = store.bestLocal(d) {
                             Text("최고 \(best)초")
                                 .font(.system(size: 14, weight: .semibold))
-                                .foregroundColor(.white)
+                                .foregroundColor(Theme.text)
                         } else {
                             Text("기록 없음")
                                 .font(.system(size: 14, weight: .medium))
-                                .foregroundColor(Color(white: 0.45))
+                                .foregroundColor(Theme.textTertiary)
                         }
                         Text("클리어 \(store.countLocal(d))회")
                             .font(.system(size: 11, weight: .medium))
-                            .foregroundColor(Color(white: 0.5))
+                            .foregroundColor(Theme.textSecondary)
                     }
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 14)
-                .background(RoundedRectangle(cornerRadius: 12).fill(Color(white: 0.14)))
+                .background(RoundedRectangle(cornerRadius: 12).fill(Theme.fill))
             }
         }
     }
@@ -721,11 +730,12 @@ private struct ProfileView: View {
 private struct SettingsView: View {
     let onClose: () -> Void
     @ObservedObject private var store = RankingStore.shared
+    @ObservedObject private var theme = ThemeManager.shared
 
     @State private var nicknameDraft = ""
     @State private var hapticsOn = Haptics.isEnabled
 
-    private let sheetBackground = Color(red: 0.10, green: 0.11, blue: 0.13)
+    private let sheetBackground = Theme.surface
     private let accent = Color(red: 0.25, green: 0.55, blue: 0.95)
 
     var body: some View {
@@ -733,6 +743,7 @@ private struct SettingsView: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 20) {
                     nicknameSection
+                    themeSection
                     hapticsSection
                     Spacer(minLength: 0)
                 }
@@ -750,7 +761,6 @@ private struct SettingsView: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
         .onAppear { nicknameDraft = store.nickname }
     }
 
@@ -758,20 +768,52 @@ private struct SettingsView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("닉네임")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(Color(white: 0.5))
+                .foregroundColor(Theme.textSecondary)
             TextField("", text: $nicknameDraft,
-                      prompt: Text("닉네임 입력").foregroundColor(Color(white: 0.4)))
+                      prompt: Text("닉네임 입력").foregroundColor(Theme.textTertiary))
                 .font(.system(size: 17, weight: .semibold))
-                .foregroundColor(.white)
+                .foregroundColor(Theme.text)
                 .autocorrectionDisabled()
                 .submitLabel(.done)
                 .onSubmit { commit() }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 14)
-                .background(RoundedRectangle(cornerRadius: 12).fill(Color(white: 0.16)))
+                .background(RoundedRectangle(cornerRadius: 12).fill(Theme.fill))
             Text("랭킹에 표시되는 이름이에요 (최대 16자)")
                 .font(.system(size: 11))
-                .foregroundColor(Color(white: 0.45))
+                .foregroundColor(Theme.textTertiary)
+        }
+    }
+
+    /// 화면 테마(시스템/라이트/다크) 선택. 고르면 즉시 반영되고 이후로 고정된다.
+    private var themeSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("화면 테마")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(Theme.textSecondary)
+            HStack(spacing: 8) {
+                ForEach(ThemeMode.allCases) { mode in
+                    Button {
+                        Haptics.tap()
+                        theme.mode = mode
+                    } label: {
+                        VStack(spacing: 6) {
+                            Image(systemName: mode.icon)
+                                .font(.system(size: 18, weight: .semibold))
+                            Text(mode.label)
+                                .font(.system(size: 13, weight: .bold))
+                        }
+                        .foregroundColor(theme.mode == mode ? .white : Theme.textSecondary)
+                        .frame(maxWidth: .infinity, minHeight: 66)
+                        .background(RoundedRectangle(cornerRadius: 12)
+                            .fill(theme.mode == mode ? accent : Theme.fill))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            Text("시스템은 기기 설정을 따르고, 라이트·다크는 그 모드로 고정돼요")
+                .font(.system(size: 11))
+                .foregroundColor(Theme.textTertiary)
         }
     }
 
@@ -779,22 +821,22 @@ private struct SettingsView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("게임")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(Color(white: 0.5))
+                .foregroundColor(Theme.textSecondary)
             Toggle(isOn: $hapticsOn) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("진동(햅틱)")
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundColor(.white)
+                        .foregroundColor(Theme.text)
                     Text("칸 열기·깃발·결과 시 진동")
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(Color(white: 0.5))
+                        .foregroundColor(Theme.textSecondary)
                 }
             }
             .tint(accent)
             .onChange(of: hapticsOn) { _, on in Haptics.isEnabled = on }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Color(white: 0.14)))
+            .background(RoundedRectangle(cornerRadius: 12).fill(Theme.fill))
         }
     }
 
@@ -809,5 +851,4 @@ private struct SettingsView: View {
 
 #Preview {
     RootView()
-        .preferredColorScheme(.dark)
 }

@@ -7,11 +7,14 @@ struct BoardView: View {
     let flagMode: Bool
     /// 확대 상태(버튼 ↔ 핀치 동기화). 기본값 바인딩이 필요 없는 호출부를 위해 옵셔널 처리.
     var zoomedIn: Binding<Bool>? = nil
+    /// 자동깃발(아이템) 발동 대기 — 켜지면 셀 탭이 onProbe로 간다. (솔로 전용)
+    var probeMode: Bool = false
+    var onProbe: ((Int, Int) -> Void)? = nil
 
     private let maxCell: CGFloat = 64
     private let cellSpacing: CGFloat = 1.5
     private let boardPadding: CGFloat = 5
-    private let boardFrame = Color(white: 0.16)
+    private let boardFrame = Theme.boardFrame
 
     private var gameEnded: Bool { game.state == .won || game.state == .lost }
 
@@ -47,7 +50,9 @@ struct BoardView: View {
                             flagMode: flagMode,
                             cellSize: cell,
                             onReveal: { game.reveal(r, c) },
-                            onFlag: { game.toggleFlag(r, c) }
+                            onFlag: { game.toggleFlag(r, c) },
+                            probeMode: probeMode,
+                            onProbe: { onProbe?(r, c) }
                         )
                     }
                 }

@@ -11,9 +11,9 @@ struct RankingView: View {
     @State private var editingName = false
     @State private var draftName = ""
 
-    private let appBackground = Color(red: 0.07, green: 0.08, blue: 0.10)
+    private let appBackground = Theme.bg
     private let gold = Color(red: 0.95, green: 0.78, blue: 0.30)
-    private let cardBackground = Color(white: 0.13)
+    private let cardBackground = Theme.fill
 
     var body: some View {
         ZStack {
@@ -33,7 +33,6 @@ struct RankingView: View {
             }
             .padding(.top, 14)
         }
-        .preferredColorScheme(.dark)
         .task(id: difficulty) { await loadOnline() }
         .alert("닉네임 변경", isPresented: $editingName) {
             TextField("닉네임", text: $draftName)
@@ -54,16 +53,16 @@ struct RankingView: View {
             Button(action: onClose) {
                 Image(systemName: "xmark")
                     .font(.system(size: 15, weight: .bold))
-                    .foregroundColor(Color(white: 0.7))
+                    .foregroundColor(Theme.textSecondary)
                     .frame(width: 36, height: 36)
-                    .background(Circle().fill(Color(white: 0.16)))
+                    .background(Circle().fill(Theme.fill))
             }
             .buttonStyle(.plain)
 
             Spacer()
             Text("🏆 랭킹")
                 .font(.system(size: 20, weight: .heavy, design: .rounded))
-                .foregroundColor(.white)
+                .foregroundColor(Theme.text)
             Spacer()
 
             Button {
@@ -78,7 +77,7 @@ struct RankingView: View {
                 .foregroundColor(gold)
                 .padding(.horizontal, 10)
                 .frame(height: 36)
-                .background(Capsule().fill(Color(white: 0.16)))
+                .background(Capsule().fill(Theme.fill))
             }
             .buttonStyle(.plain)
         }
@@ -96,11 +95,11 @@ struct RankingView: View {
                 } label: {
                     Text(d.rawValue)
                         .font(.system(size: 14, weight: .bold))
-                        .foregroundColor(difficulty == d ? .black : Color(white: 0.65))
+                        .foregroundColor(difficulty == d ? .black : Theme.textSecondary)
                         .frame(maxWidth: .infinity)
                         .frame(height: 38)
                         .background(RoundedRectangle(cornerRadius: 10)
-                            .fill(difficulty == d ? accent(d) : Color(white: 0.15)))
+                            .fill(difficulty == d ? accent(d) : Theme.fill))
                 }
                 .buttonStyle(.plain)
             }
@@ -115,11 +114,11 @@ struct RankingView: View {
             HStack {
                 Text("⚔️ 대전 전적")
                     .font(.system(size: 13, weight: .bold))
-                    .foregroundColor(Color(white: 0.85))
+                    .foregroundColor(Theme.text)
                 Spacer()
                 Text("\(store.raceTotal)전")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(Color(white: 0.5))
+                    .foregroundColor(Theme.textSecondary)
             }
             HStack(spacing: 0) {
                 statItem(value: "\(store.raceWins)", label: "승",
@@ -130,7 +129,7 @@ struct RankingView: View {
                 if store.raceDraws > 0 {
                     divider
                     statItem(value: "\(store.raceDraws)", label: "무",
-                             color: Color(white: 0.6))
+                             color: Theme.textSecondary)
                 }
                 divider
                 statItem(value: "\(store.raceWinRate)%", label: "승률", color: gold)
@@ -150,13 +149,13 @@ struct RankingView: View {
                 .foregroundColor(color)
             Text(label)
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundColor(Color(white: 0.5))
+                .foregroundColor(Theme.textSecondary)
         }
         .frame(maxWidth: .infinity)
     }
 
     private var divider: some View {
-        Rectangle().fill(Color(white: 0.22)).frame(width: 1, height: 30)
+        Rectangle().fill(Theme.fillElevated).frame(width: 1, height: 30)
     }
 
     // MARK: 내 기록(로컬)
@@ -166,25 +165,25 @@ struct RankingView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("내 최고 기록")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(Color(white: 0.55))
+                    .foregroundColor(Theme.textSecondary)
                 if let best = store.bestLocal(difficulty) {
                     Text(timeLabel(best))
                         .font(.system(size: 30, weight: .heavy, design: .rounded))
-                        .foregroundColor(.white)
+                        .foregroundColor(Theme.text)
                 } else {
                     Text("기록 없음")
                         .font(.system(size: 22, weight: .bold))
-                        .foregroundColor(Color(white: 0.4))
+                        .foregroundColor(Theme.textTertiary)
                 }
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 4) {
                 Text("클리어 횟수")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(Color(white: 0.55))
+                    .foregroundColor(Theme.textSecondary)
                 Text("\(store.countLocal(difficulty))회")
                     .font(.system(size: 22, weight: .bold))
-                    .foregroundColor(Color(white: 0.85))
+                    .foregroundColor(Theme.text)
             }
         }
         .padding(16)
@@ -201,26 +200,26 @@ struct RankingView: View {
             HStack {
                 Text("전체 랭킹")
                     .font(.system(size: 15, weight: .bold))
-                    .foregroundColor(.white)
+                    .foregroundColor(Theme.text)
                 Spacer()
                 Button {
                     Task { await loadOnline() }
                 } label: {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: 13, weight: .bold))
-                        .foregroundColor(Color(white: 0.6))
+                        .foregroundColor(Theme.textSecondary)
                 }
                 .buttonStyle(.plain)
                 .disabled(loading)
             }
 
             if loading {
-                HStack { Spacer(); ProgressView().tint(.white); Spacer() }
+                HStack { Spacer(); ProgressView().tint(Theme.textSecondary); Spacer() }
                     .padding(.vertical, 24)
             } else if online.isEmpty {
                 Text("아직 등록된 기록이 없어요.\n클리어하면 자동으로 등록됩니다.")
                     .font(.system(size: 13))
-                    .foregroundColor(Color(white: 0.45))
+                    .foregroundColor(Theme.textTertiary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 24)
@@ -239,11 +238,11 @@ struct RankingView: View {
         return HStack(spacing: 12) {
             Text(rankBadge(rank))
                 .font(.system(size: 15, weight: .heavy, design: .rounded))
-                .foregroundColor(rank <= 3 ? gold : Color(white: 0.55))
+                .foregroundColor(rank <= 3 ? gold : Theme.textSecondary)
                 .frame(width: 34, alignment: .center)
             Text(entry.name)
                 .font(.system(size: 15, weight: mine ? .bold : .medium))
-                .foregroundColor(mine ? gold : .white)
+                .foregroundColor(mine ? gold : Theme.text)
                 .lineLimit(1)
             if mine {
                 Text("나")
@@ -255,7 +254,7 @@ struct RankingView: View {
             Spacer()
             Text(timeLabel(entry.timeSec))
                 .font(.system(size: 15, weight: .bold, design: .monospaced))
-                .foregroundColor(Color(white: 0.9))
+                .foregroundColor(Theme.text)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 11)

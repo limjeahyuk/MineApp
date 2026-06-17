@@ -127,6 +127,9 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{db}/documents {
     match /matches/{id} { allow read, write: if request.auth != null; }
+    // ⚠️ 랭킹 컬렉션. 이 줄이 없으면 scores는 기본 거부되어
+    //    기록 제출/조회가 전부 막힌다(다른 폰에서 랭킹이 안 보임).
+    match /scores/{id}  { allow read, write: if request.auth != null; }
   }
 }
 ```

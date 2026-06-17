@@ -122,6 +122,127 @@ enum SelfTest {
         check(m1.state == .playing, "시드 게임 시작 → playing")
         check(m1.grid[8][8].isRevealed && !m1.grid[8][8].isMine, "지정 안전 칸 미리 열림")
 
+        // ── 합동(협동): 같은 보드 공유 — 함께 승리 / 함께 패배 ──────────
+        print("\n[합동] 공유 보드 협동 (함께 승/패)")
+        let ca = GameModel(); ca.difficulty = .beginner
+        let cb = GameModel(); cb.difficulty = .beginner
+        // A의 동작이 B의 공유 보드에 그대로 전달되도록 연결(서버 동기화 흉내).
+        ca.onPushReveal = { safe, exploded in
+            cb.applySharedState(SharedBoardState(revealed: safe, exploded: exploded))
+        }
+        ca.startSeededGame(seed: 0xC007, safeR: 4, safeC: 4, rule: .coop, shared: true)
+        cb.startSeededGame(seed: 0xC007, safeR: 4, safeC: 4, rule: .coop, shared: true)
+        check(ca.state == .playing && cb.state == .playing, "합동: 양쪽 시작 playing")
+        check(layout(ca) == layout(cb), "합동: 같은 시드 → 양쪽 동일 보드")
+
+        // A가 안전한 닫힌 칸을 열면 B 화면에도 반영된다.
+        var coSafe: (Int, Int)?
+        findCoSafe: for r in 0..<ca.rows {
+            for c in 0..<ca.cols where !ca.grid[r][c].isMine && !ca.grid[r][c].isRevealed {
+                coSafe = (r, c); break findCoSafe
+            }
+        }
+        if let (sr, sc) = coSafe {
+            ca.reveal(sr, sc)
+            check(cb.grid[sr][sc].isRevealed, "합동: A가 연 칸이 B 화면에 반영")
+        } else {
+            check(false, "합동: 열 안전 칸을 못 찾음")
+        }
+
+        // A가 지뢰를 밟으면 A·B 둘 다 즉시 패배(함께 실패).
+        var coMine: (Int, Int)?
+        findCoMine: for r in 0..<ca.rows {
+            for c in 0..<ca.cols where ca.grid[r][c].isMine {
+                coMine = (r, c); break findCoMine
+            }
+        }
+        if let (mr, mc) = coMine {
+            ca.reveal(mr, mc)
+            check(ca.state == .lost, "합동: 지뢰 밟은 본인 패배")
+            check(cb.state == .lost, "합동: 파트너도 함께 패배")
+        } else {
+            check(false, "합동: 지뢰 칸을 못 찾음")
+        }
+
+        // 새 판에서 모든 안전 칸을 열면 함께 승리.
+        let cw = GameModel(); cw.difficulty = .beginner
+        cw.startSeededGame(seed: 0xC008, safeR: 4, safeC: 4, rule: .coop, shared: true)
+        for r in 0..<cw.rows {
+            for c in 0..<cw.cols where !cw.grid[r][c].isMine && !cw.grid[r][c].isRevealed {
+                cw.reveal(r, c)
+            }
+        }
+        check(cw.state == .won, "합동: 모든 안전 칸 열면 함께 승리")
+
+        // ── 자동깃발(아이템): 숫자칸 주변 지뢰에 깃발, 차감/충전, 잘못된 대상 거부 ──────────
+        print("\n[자동깃발] 숫자칸 주변 지뢰 자동 깃발 아이템")
+        let nb8 = [(-1,-1),(-1,0),(-1,1),(0,-1),(0,1),(1,-1),(1,0),(1,1)]
+        for diff in Difficulty.allCases {
+            let ig = GameModel()
+            ig.startSolo(difficulty: diff)
+            check(ig.autoFlagTickets == GameModel.initialTickets(for: diff),
+                  "\(diff.rawValue): 새 판 티켓 = \(GameModel.initialTickets(for: diff))개")
+            ig.reveal(0, 0)                     // 첫 클릭(지뢰 배치 + 영역 오픈)
+            let before = ig.autoFlagTickets
+
+            // 닫힌 미발견 지뢰가 주변에 있는 '열린 숫자칸'을 찾는다
+            func closedMineNeighbors(_ r: Int, _ c: Int) -> [(Int, Int)] {
+                nb8.compactMap { (dr, dc) in
+                    let nr = r + dr, nc = c + dc
+                    guard nr >= 0, nr < ig.rows, nc >= 0, nc < ig.cols else { return nil }
+                    let n = ig.grid[nr][nc]
+                    return (n.isMine && !n.isFlagged && !n.isRevealed) ? (nr, nc) : nil
+                }
+            }
+            var target: (Int, Int)?
+            findNum: for r in 0..<ig.rows {
+                for c in 0..<ig.cols where ig.grid[r][c].isRevealed && !ig.grid[r][c].isMine && ig.grid[r][c].adjacent > 0 {
+                    if !closedMineNeighbors(r, c).isEmpty { target = (r, c); break findNum }
+                }
+            }
+            if let (tr, tc) = target {
+                let expect = closedMineNeighbors(tr, tc)
+                let used = ig.useAutoFlag(tr, tc)
+                check(used, "\(diff.rawValue): 숫자칸에 자동깃발 사용됨")
+                check(expect.allSatisfy { ig.grid[$0.0][$0.1].isFlagged },
+                      "\(diff.rawValue): 주변 지뢰 \(expect.count)개 전부 깃발")
+                check(ig.state == .playing, "\(diff.rawValue): 자동깃발 후에도 진행 중(안 죽음)")
+                check(ig.autoFlagTickets == before - 1, "\(diff.rawValue): 티켓 1 차감")
+            } else {
+                check(false, "\(diff.rawValue): 대상 숫자칸 못 찾음")
+            }
+        }
+        // 잘못된 대상 거부 + 소진/재충전 (초급=1개로 검증)
+        let z = GameModel()
+        z.startSolo(difficulty: .beginner)
+        z.reveal(0, 0)
+        check(z.autoFlagTickets == 1, "초급 티켓 1개")
+        // 닫힌 칸엔 못 쓴다(false, 티켓 보존)
+        findClosed: for r in 0..<z.rows {
+            for c in 0..<z.cols where !z.grid[r][c].isRevealed {
+                check(!z.useAutoFlag(r, c) && z.autoFlagTickets == 1, "닫힌 칸엔 자동깃발 불가(티켓 보존)")
+                break findClosed
+            }
+        }
+        // 열린 숫자칸에 써서 소진
+        var firstUse = false
+        findUse: for r in 0..<z.rows {
+            for c in 0..<z.cols where z.grid[r][c].isRevealed && !z.grid[r][c].isMine && z.grid[r][c].adjacent > 0 {
+                if z.useAutoFlag(r, c) { firstUse = true; break findUse }
+            }
+        }
+        check(firstUse && z.autoFlagTickets == 0, "숫자칸 사용 후 티켓 0개")
+        // 티켓 0개면 또 다른 숫자칸에도 못 쓴다
+        var again = true
+        findUse2: for r in 0..<z.rows {
+            for c in 0..<z.cols where z.grid[r][c].isRevealed && !z.grid[r][c].isMine && z.grid[r][c].adjacent > 0 {
+                again = z.useAutoFlag(r, c); break findUse2
+            }
+        }
+        check(!again, "티켓 0개면 사용 불가(false)")
+        z.newGame()
+        check(z.autoFlagTickets == 1, "새 판 → 티켓 재충전")
+
         // ── 시드 판: 판 코드 (왕복 / 재현성 / 거부) ──────────
         print("\n[시드 판] 판 코드")
         for diff in Difficulty.allCases {
@@ -189,6 +310,51 @@ enum SelfTest {
         check(Difficulty.ultimate.mineCount == 180, "최고급 지뢰 = 180")
         check(Difficulty.ultimate.prefersLandscape, "최고급은 가로 선호")
         check(GameModel.parse(code: "U-1Z")?.0 == .ultimate, "최고급 코드(U) 파싱")
+
+        // ── 이어하기: 진행 중 솔로 판 스냅샷 → 저장/복원 왕복 동일성 ──────────
+        print("\n[이어하기] 솔로 진행 판 스냅샷·복원")
+        let rs = GameModel(); rs.difficulty = .intermediate; rs.startSeeded(seed: 0x9111)
+        check(rs.makeResumeSnapshot() == nil, "이어하기: 첫 클릭 전(ready)엔 스냅샷 없음")
+        rs.reveal(7, 7)   // 첫 클릭 → playing + 지뢰 배치
+        var flagged = 0
+        flagLoop: for r in 0..<rs.rows {
+            for c in 0..<rs.cols where !rs.grid[r][c].isRevealed {
+                rs.toggleFlag(r, c); flagged += 1
+                if flagged >= 3 { break flagLoop }
+            }
+        }
+        check(rs.state == .playing, "이어하기: 진행 중(playing)")
+        if let snap = rs.makeResumeSnapshot() {
+            check(true, "이어하기: 진행 중 스냅샷 생성")
+            SoloResumeStore.save(snap)
+            let loaded = SoloResumeStore.load()
+            check(loaded != nil, "이어하기: UserDefaults 저장/불러오기 왕복")
+            SoloResumeStore.clear()
+            check(SoloResumeStore.load() == nil, "이어하기: clear 후 비어 있음")
+
+            let r2 = GameModel()
+            r2.restore(from: loaded ?? snap)
+            check(r2.difficulty == rs.difficulty, "이어하기: 난이도 복원")
+            check(r2.seed == rs.seed, "이어하기: 시드 복원")
+            check(r2.state == .playing, "이어하기: 복원 후 playing")
+            check(r2.elapsed == snap.elapsed, "이어하기: 경과 시간 복원")
+            let same = (0..<rs.rows).allSatisfy { r in
+                (0..<rs.cols).allSatisfy { c in
+                    let a = rs.grid[r][c], b = r2.grid[r][c]
+                    return a.isMine == b.isMine && a.isRevealed == b.isRevealed &&
+                           a.isFlagged == b.isFlagged && a.exploded == b.exploded &&
+                           a.adjacent == b.adjacent
+                }
+            }
+            check(same, "이어하기: 복원된 보드가 원본과 완전히 동일")
+            check(r2.minesRemaining == rs.minesRemaining, "이어하기: 남은 지뢰 수 동일")
+        } else {
+            check(false, "이어하기: 진행 중 스냅샷 생성")
+        }
+        // 레이스(비솔로) 판은 이어하기 대상이 아니다.
+        let rraceSnap = GameModel(); rraceSnap.difficulty = .beginner
+        rraceSnap.startSeededGame(seed: 0x55, safeR: 4, safeC: 4)
+        check(rraceSnap.makeResumeSnapshot() == nil, "이어하기: 레이스 판은 스냅샷 제외")
 
         print("\n──────────────────────────────")
         print("결과: \(pass) PASS / \(fail) FAIL")

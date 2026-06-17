@@ -131,6 +131,10 @@ final class GameModel: ObservableObject {
     var onPushReveal: ((_ safe: [Int], _ exploded: [Int]) -> Void)?   // 내가 연 칸들
     var onPushFlag: ((_ index: Int, _ set: Bool) -> Void)?            // 내 깃발 on/off
 
+    /// 로컬 사용자의 조작(열기/깃발) 시 호출 — 레이스의 자리비움(AFK) 타이머 리셋용.
+    /// 상대 동기화(applySharedState)는 이 콜백을 호출하지 않으므로 "내 조작"만 잡힌다.
+    var onLocalAction: (() -> Void)?
+
     /// 솔로 스피드 클리어 시 호출 — 랭킹 기록용 (난이도, 클리어 시간 초). 레이스에서는 호출되지 않는다.
     var onSoloWin: ((Difficulty, Int) -> Void)?
 
@@ -143,6 +147,9 @@ final class GameModel: ObservableObject {
         let timeSec: Int
         let isBest: Bool       // 이번 클리어가 내 개인 신기록인지
     }
+
+    /// 자동깃발(아이템) 남은 개수 — 솔로 전용, 새 판마다 난이도별로 리셋된다.
+    @Published private(set) var autoFlagTickets: Int = 0
 
     // 한 동작에서 새로 열린 칸을 모아 한 번에 내보내기 위한 버퍼
     private var pendingSafe: [Int] = []
@@ -227,6 +234,7 @@ final class GameModel: ObservableObject {
         buildEmptyGrid()        // 지뢰·오픈 없음 — 첫 클릭 때 배치
         minesPlaced = false
         resetReviveState()
+        autoFlagTickets = Self.initialTickets(for: difficulty)   // 새 판 → 자동깃발 충전
         soloWinResult = nil     // 새 판이므로 이전 클리어 결과(팝업)는 지운다
         state = .ready
     }
@@ -255,6 +263,14 @@ final class GameModel: ObservableObject {
             grid[r][c].isRevealed = false
             grid[r][c].exploded = false
             grid[r][c].isFlagged = true
+        }
+        // 잘못 세운 깃발(지뢰가 아닌 칸의 깃발)을 모두 해제한다.
+        // 보통 잘못된 깃발 때문에 숫자(코드)를 눌러 지뢰가 터지므로, 이어할 땐
+        // 그 잘못된 깃발도 치워줘야 같은 실수로 바로 다시 죽지 않고 이어서 풀 수 있다.
+        for r in 0..<rows {
+            for c in 0..<cols where grid[r][c].isFlagged && !grid[r][c].isMine {
+                grid[r][c].isFlagged = false
+            }
         }
         gameOverRevealed.removeAll(keepingCapacity: true)
         reviveExploded.removeAll(keepingCapacity: true)
@@ -295,6 +311,56 @@ final class GameModel: ObservableObject {
         if let seed { startSeeded(seed: seed) } else { newGame() }
     }
 
+    // MARK: - 이어하기 (앱 종료/백그라운드 후 솔로 판 복원)
+
+    /// 진행 중인 솔로 판을 저장용 스냅샷으로 만든다. 솔로 + 스피드 + 진행 중(.playing)일 때만 반환.
+    /// 보드는 시드로 결정되지만, 열림·깃발 진행 상태를 그대로 살리려 칸 상태를 통째로 담는다.
+    func makeResumeSnapshot() -> SoloSnapshot? {
+        guard isSolo, rule == .speed, !shared, state == .playing, let seed else { return nil }
+        let cells = grid.flatMap { row in
+            row.map { SoloSnapshot.CellData(m: $0.isMine, r: $0.isRevealed,
+                                            f: $0.isFlagged, x: $0.exploded, a: $0.adjacent) }
+        }
+        return SoloSnapshot(difficulty: difficulty.rawValue, seed: seed,
+                            elapsed: elapsed, didContinue: didContinue, cells: cells)
+    }
+
+    /// 저장된 스냅샷으로 솔로 판을 그대로 복원하고 즉시 이어서 진행한다(.playing + 타이머).
+    /// 데이터가 깨졌으면(난이도/칸 수 불일치) 안전하게 새 판으로 시작한다.
+    func restore(from s: SoloSnapshot) {
+        guard let diff = Difficulty(rawValue: s.difficulty),
+              s.cells.count == diff.rows * diff.cols else { newGame(); return }
+        stopTimer()
+        isReconfiguring = true
+        difficulty = diff
+        isReconfiguring = false
+        isSolo = true
+        rule = .speed
+        shared = false
+        seed = s.seed
+        elapsed = s.elapsed
+        minesPlaced = true
+        resetReviveState()
+        didContinue = s.didContinue   // 부활 쓴 판이면 복원 후 클리어해도 기록 제외 유지
+        autoFlagTickets = Self.initialTickets(for: diff)   // 복원 판은 티켓을 다시 충전(사용량은 저장 안 함)
+        soloWinResult = nil
+        let c = diff.cols
+        grid = (0..<diff.rows).map { row in
+            (0..<c).map { col -> Cell in
+                let d = s.cells[row * c + col]
+                var cell = Cell(id: row * c + col)
+                cell.isMine = d.m
+                cell.isRevealed = d.r
+                cell.isFlagged = d.f
+                cell.exploded = d.x
+                cell.adjacent = d.a
+                return cell
+            }
+        }
+        state = .playing
+        startTimer()
+    }
+
     private static func randomSeed() -> UInt64 { UInt64(UInt32.random(in: 0...UInt32.max)) }
 
     private func buildEmptyGrid() {
@@ -320,6 +386,7 @@ final class GameModel: ObservableObject {
     /// 왼쪽 클릭: 칸 열기 (이미 열린 숫자면 코드(주변 일괄 오픈) 시도)
     func reveal(_ r: Int, _ c: Int) {
         guard state == .ready || state == .playing else { return }
+        onLocalAction?()
         guard inBounds(r, c) else { return }
         // 공유 보드: 상대 깃발이 꽂힌 칸은 못 연다(내 깃발이면 열기 전 무시). 솔로/스피드는 깃발 칸 무시.
         guard !grid[r][c].isFlagged else { return }
@@ -352,9 +419,13 @@ final class GameModel: ObservableObject {
             grid[r][c].isRevealed = true
             grid[r][c].exploded = true
             if shared {
-                // 지뢰 대결(공유): 죽지 않음. 실수로 연 지뢰는 누구 점수도 아닌 채 '해소'된다.
-                pendingExploded.append(r * cols + c)
-                checkClaimEnd()
+                pendingExploded.append(r * cols + c)   // 이 칸은 상대 보드에도 전송된다
+                if rule == .coop {
+                    coopGameOver()   // 합동: 누구든 지뢰를 밟으면 함께 패배
+                } else {
+                    // 지뢰 대결(공유): 죽지 않음. 실수로 연 지뢰는 누구 점수도 아닌 채 '해소'된다.
+                    checkClaimEnd()
+                }
             } else if rule == .speed {
                 reviveExploded.append(r * cols + c)   // 이어하기용: 밟은 지뢰 기록
                 gameOver()
@@ -366,29 +437,38 @@ final class GameModel: ObservableObject {
         }
 
         floodReveal(from: r, c)
-        if !shared { checkWin() }   // 공유 보드는 '모든 지뢰 차지' 시 끝난다(checkClaimEnd)
+        // 솔로·스피드·합동은 '모든 안전 칸'을 열면 끝(checkWin). 지뢰 대결만 '모든 지뢰 차지'로 끝(checkClaimEnd).
+        if !(shared && rule == .score) { checkWin() }
     }
 
     /// 오른쪽 클릭: 깃발 토글
     func toggleFlag(_ r: Int, _ c: Int) {
         guard state == .ready || state == .playing else { return }
+        onLocalAction?()
         guard inBounds(r, c), !grid[r][c].isRevealed else { return }
 
-        // 지뢰 대결(공유 보드): 깃발은 소유(색)가 있다. 상대 깃발은 못 건드린다.
+        // 공유 보드: 깃발은 소유(색)가 있다.
+        // - 지뢰 대결: 상대 깃발은 못 건드린다(차지 경쟁).
+        // - 합동: 협력이므로 파트너 깃발도 함께 해제할 수 있고, 깃발로 보드가 끝나지 않는다.
         if shared {
             let idx = r * cols + c
             switch grid[r][c].flagOwner {
             case .opponent:
-                return                                   // 상대가 찜한 칸 — 손대지 못함
+                if rule == .coop {
+                    grid[r][c].isFlagged = false         // 합동: 파트너 깃발도 함께 정리 가능
+                    grid[r][c].flagOwner = nil
+                    onPushFlag?(idx, false)
+                }
+                return                                   // 지뢰 대결: 상대가 찜한 칸 — 손대지 못함
             case .me:
                 grid[r][c].isFlagged = false             // 내 깃발 → 해제
                 grid[r][c].flagOwner = nil
                 onPushFlag?(idx, false)
             case .none:
-                grid[r][c].isFlagged = true              // 새 깃발 → 내 색으로 차지
+                grid[r][c].isFlagged = true              // 새 깃발 → 내 색으로 표시
                 grid[r][c].flagOwner = .me
                 onPushFlag?(idx, true)
-                checkClaimEnd()                          // 모든 지뢰가 차지되면 종료
+                if rule == .score { checkClaimEnd() }    // 지뢰 대결만 모든 지뢰가 차지되면 종료
             }
             return
         }
@@ -399,6 +479,53 @@ final class GameModel: ObservableObject {
             startTimer()
         }
         grid[r][c].isFlagged.toggle()
+    }
+
+    // MARK: - 자동깃발(아이템)
+
+    /// 난이도별 자동깃발 지급 수(새 판마다 리셋). 판이 클수록(어려울수록) 조금 더 준다.
+    static func initialTickets(for d: Difficulty) -> Int {
+        switch d {
+        case .beginner:     return 1
+        case .intermediate: return 2
+        case .expert:       return 3
+        case .ultimate:     return 3
+        }
+    }
+
+    /// 자동깃발: 펼쳐진 숫자 칸을 골라 그 주변의 '진짜 지뢰'에 자동으로 깃발을 꽂는다(솔로 전용).
+    /// - 대상은 이미 열린 숫자 칸(adjacent > 0)이어야 한다. (닫힌 칸·빈 칸·지뢰 칸엔 못 쓴다)
+    /// - 주변의 '닫혀 있고 깃발도 없는 지뢰' 칸에만 깃발을 세운다. 이미 깃발/열린 칸은 건드리지 않는다.
+    /// - 새로 깃발을 하나라도 세웠으면 티켓 1 차감 후 true. 세울 게 없으면 소비하지 않고 false.
+    /// - 티켓을 쓴 판은 이어하기와 마찬가지로 최고기록·랭킹에 남기지 않는다(보조 도구라 공정성).
+    @discardableResult
+    func useAutoFlag(_ r: Int, _ c: Int) -> Bool {
+        guard isSolo, !shared else { return false }                 // 솔로 전용
+        guard state == .playing else { return false }               // 숫자 칸이 있으려면 이미 진행 중
+        guard autoFlagTickets > 0 else { return false }
+        guard inBounds(r, c) else { return false }
+
+        let cell = grid[r][c]
+        guard cell.isRevealed, !cell.isMine, cell.adjacent > 0 else { return false }   // 열린 숫자 칸만
+
+        // 주변의 '닫혀 있고 깃발 없는 지뢰'를 모은다. (이미 깃발/열린 칸은 그대로)
+        var toFlag: [(Int, Int)] = []
+        for (dr, dc) in offsets {
+            let nr = r + dr, nc = c + dc
+            guard inBounds(nr, nc) else { continue }
+            let n = grid[nr][nc]
+            if n.isMine && !n.isFlagged && !n.isRevealed { toFlag.append((nr, nc)) }
+        }
+        guard !toFlag.isEmpty else { return false }   // 꽂을 지뢰가 없으면 티켓을 쓰지 않는다
+
+        onLocalAction?()
+        autoFlagTickets -= 1
+        didContinue = true            // 보조 도구 사용 → 기록/랭킹 제외(이어하기와 동일)
+
+        for (nr, nc) in toFlag {
+            grid[nr][nc].isFlagged = true
+        }
+        return true
     }
 
     // MARK: - 내부 로직
@@ -477,8 +604,12 @@ final class GameModel: ObservableObject {
                 grid[nr][nc].isRevealed = true
                 grid[nr][nc].exploded = true
                 if shared {
-                    pendingExploded.append(nr * cols + nc)   // 공유: 죽지 않고 해소만
-                    continue
+                    pendingExploded.append(nr * cols + nc)   // 이 칸은 상대 보드에도 전송된다
+                    if rule == .coop {
+                        coopGameOver()   // 합동: 일괄 오픈으로 지뢰를 건드려도 함께 패배
+                        return
+                    }
+                    continue                                 // 지뢰 대결: 죽지 않고 해소만
                 }
                 if rule == .speed {
                     reviveExploded.append(nr * cols + nc)   // 이어하기용: 밟은 지뢰 기록
@@ -490,7 +621,8 @@ final class GameModel: ObservableObject {
             }
             floodReveal(from: nr, nc)
         }
-        if shared { checkClaimEnd() } else { checkWin() }
+        // 합동·솔로·스피드는 모든 안전 칸으로 승리(checkWin), 지뢰 대결만 모든 지뢰 차지로 종료(checkClaimEnd).
+        if shared && rule == .score { checkClaimEnd() } else { checkWin() }
     }
 
     private func gameOver() {
@@ -502,6 +634,19 @@ final class GameModel: ObservableObject {
             for c in 0..<cols where grid[r][c].isMine && !grid[r][c].isRevealed {
                 grid[r][c].isRevealed = true
                 gameOverRevealed.append(r * cols + c)
+            }
+        }
+    }
+
+    /// 합동(공유 보드): 누구든 지뢰를 밟으면 둘 다 패배. 남은 지뢰를 공개하고 보드를 멈춘다.
+    /// (이어하기는 없다 — 협동 한 판의 결과로 끝난다)
+    private func coopGameOver() {
+        guard state == .playing else { return }   // 이미 끝났으면(상대가 먼저 밟음 등) 무시
+        state = .lost
+        stopTimer()
+        for r in 0..<rows {
+            for c in 0..<cols where grid[r][c].isMine && !grid[r][c].isRevealed {
+                grid[r][c].isRevealed = true
             }
         }
     }
@@ -571,7 +716,13 @@ final class GameModel: ObservableObject {
                 }
             }
         }
-        checkClaimEnd()
+        // 합동: 상대가 지뢰를 밟았으면(전파된 exploded) 함께 패배, 아니면 모든 안전 칸이 열렸는지로 승리 판정.
+        // 지뢰 대결: 모든 지뢰가 차지/해소되면 종료.
+        if rule == .coop {
+            if explodedMines > 0 { coopGameOver() } else { checkWin() }
+        } else {
+            checkClaimEnd()
+        }
     }
 
     /// 공유 보드에서 한 칸을 열림 상태로 반영(상대 동작 수신용).
@@ -641,4 +792,36 @@ final class GameModel: ObservableObject {
     private func inBounds(_ r: Int, _ c: Int) -> Bool {
         r >= 0 && r < rows && c >= 0 && c < cols
     }
+}
+
+/// 솔로 판 이어하기용 스냅샷 — 앱이 백그라운드로 갈 때 저장하고, 다시 켜면 같은 판을 복원한다.
+/// 칸 상태를 통째로 담아도 최고급(720칸)이 수 KB라 부담이 없다(서버 불필요, 전부 로컬).
+struct SoloSnapshot: Codable {
+    struct CellData: Codable {
+        var m: Bool   // 지뢰
+        var r: Bool   // 열림
+        var f: Bool   // 깃발
+        var x: Bool   // 터짐
+        var a: Int    // 주변 지뢰 수
+    }
+    let difficulty: String   // Difficulty.rawValue
+    let seed: UInt64
+    let elapsed: Int
+    let didContinue: Bool    // 부활(이어하기) 쓴 판인지 — 기록 제외 유지용
+    let cells: [CellData]    // row-major, 길이 = rows*cols
+}
+
+/// 솔로 이어하기 스냅샷 보관소(UserDefaults). 한 슬롯만 유지한다.
+enum SoloResumeStore {
+    private static let key = "solo.resume.snapshot"
+
+    static func save(_ s: SoloSnapshot) {
+        guard let data = try? JSONEncoder().encode(s) else { return }
+        UserDefaults.standard.set(data, forKey: key)
+    }
+    static func load() -> SoloSnapshot? {
+        guard let data = UserDefaults.standard.data(forKey: key) else { return nil }
+        return try? JSONDecoder().decode(SoloSnapshot.self, from: data)
+    }
+    static func clear() { UserDefaults.standard.removeObject(forKey: key) }
 }

@@ -26,11 +26,13 @@ final class FirebaseMatchService: MatchService {
     var onOpponent: ((OpponentStatus) -> Void)?
     var onRoomCode: ((String) -> Void)?
     var onRemoteBoard: ((SharedBoardState) -> Void)?
+    var onOpponentLeft: (() -> Void)?
 
     // 콘솔에서 만든 데이터베이스 ID가 "(default)"가 아니라 "mineappdatabase"이므로 명시한다.
     private let db = Firestore.firestore(database: "mineappdatabase")
     private let myId = UUID().uuidString
-    private let myName = FirebaseMatchService.randomName()
+    // 환경설정에서 정한 사용자 닉네임을 상대에게 보여준다(랜덤 이름이 아니라).
+    private let myName = RankingStore.shared.nickname
     private var matchRef: DocumentReference?
     private var opponentId: String?
     // 상대가 끝났는지(이김/짐/나감) 추적. leave() 때 "내가 마지막"인지 판단해 문서를 삭제할지 결정한다.
@@ -211,6 +213,12 @@ final class FirebaseMatchService: MatchService {
             if let oppId = self.opponentId,
                let players = snap.get("players") as? [String: Any],
                let opp = players[oppId] as? [String: Any] {
+                // 상대가 매치에서 나간 경우(부전승): 패배(지뢰 밟음)와 구분해 즉시 승리 처리한다.
+                if (opp["phase"] as? String) == "left" {
+                    self.opponentDone = true
+                    self.onOpponentLeft?()
+                    return
+                }
                 let status = OpponentStatus(
                     progress: (opp["progress"] as? NSNumber)?.doubleValue ?? 0,
                     phase: RacerPhase(key: opp["phase"] as? String),
@@ -353,9 +361,6 @@ final class FirebaseMatchService: MatchService {
         opponentDone = false
     }
 
-    private static func randomName() -> String {
-        ["지뢰왕", "폭탄해체가", "깃발장인", "마인스위퍼", "스피드러너", "9초컷"].randomElement()!
-    }
 }
 
 private extension RacerPhase {

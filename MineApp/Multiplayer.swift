@@ -1,22 +1,28 @@
 import Foundation
 
 /// 대전 승리 규칙
-enum RaceRule: String {
+enum RaceRule: String, CaseIterable {
     case speed = "speed"   // 같은 보드를 더 빨리 클리어한 사람 승 (기본)
     case score = "score"   // 같은 보드에서 보드가 끝났을 때 지뢰를 더 많이 찾은(깃발) 사람 승 (지뢰 대결)
+    case coop  = "coop"    // 같은 보드를 둘이서 함께 풀어 클리어 (협동). 누구든 지뢰를 밟으면 함께 패배.
 
     var title: String {
         switch self {
         case .speed: return "스피드"
         case .score: return "지뢰 대결"
+        case .coop:  return "합동"
         }
     }
     var subtitle: String {
         switch self {
         case .speed: return "먼저 다 클리어하면 승"
         case .score: return "보드 끝났을 때 더 많이 찾으면 승"
+        case .coop:  return "둘이서 함께 모두 클리어"
         }
     }
+
+    /// 한 보드를 실시간으로 공유하는 규칙인지(지뢰 대결·합동). 스피드는 같은 보드를 각자 푼다.
+    var sharesBoard: Bool { self == .score || self == .coop }
 }
 
 /// 매치 정보 — 서버(또는 목)가 양쪽 플레이어에게 동일하게 전달한다.
@@ -108,6 +114,8 @@ protocol MatchService: AnyObject {
     var onRoomCode: ((String) -> Void)? { get set }
     /// 실시간 공유 보드(지뢰 대결)가 갱신될 때 호출되는 콜백. 양쪽이 같은 한 판을 본다.
     var onRemoteBoard: ((SharedBoardState) -> Void)? { get set }
+    /// 상대가 매치에서 나갔을 때 호출(부전승 처리용). 패배(지뢰 밟음)와는 구분된다.
+    var onOpponentLeft: (() -> Void)? { get set }
     /// 자동 대기열 매칭: 같은 난이도·규칙 상대를 찾으면 공유 MatchInfo 반환
     func find(difficulty: Difficulty, rule: RaceRule) async throws -> MatchInfo
     /// 방 만들기(호스트): 코드를 onRoomCode로 알리고, 상대가 입장하면 MatchInfo 반환
@@ -132,6 +140,7 @@ final class MockMatchService: MatchService {
     var onOpponent: ((OpponentStatus) -> Void)?
     var onRoomCode: ((String) -> Void)?
     var onRemoteBoard: ((SharedBoardState) -> Void)?
+    var onOpponentLeft: (() -> Void)?   // 목 상대는 나가지 않으므로 호출되지 않음
 
     private var timer: Timer?
     private var elapsed = 0
@@ -219,6 +228,7 @@ final class BotMatchService: MatchService {
     var onOpponent: ((OpponentStatus) -> Void)?
     var onRoomCode: ((String) -> Void)?
     var onRemoteBoard: ((SharedBoardState) -> Void)?
+    var onOpponentLeft: (() -> Void)?   // 봇은 나가지 않으므로 호출되지 않음
 
     private let rule: RaceRule
     private var info: MatchInfo?
@@ -276,6 +286,7 @@ final class BotMatchService: MatchService {
         switch rule {
         case .speed: startSpeedSim()
         case .score: startBoardBot(info)
+        case .coop:  startCoopBot(info)
         }
     }
 
@@ -283,15 +294,26 @@ final class BotMatchService: MatchService {
         // 봇은 사람 진행을 공유 보드로 직접 보므로 별도 처리 없음.
     }
 
-    // 사람의 공유 보드 동작을 봇 미러에 반영한다(봇이 이미 차지된 칸을 피하도록).
+    // 사람의 공유 보드 동작을 봇 미러에 반영한다(지뢰 대결: 차지된 칸 회피 / 합동: 함께 패배·승리 판정).
     func pushReveal(_ safe: [Int], exploded: [Int]) {
-        guard rule == .score, let model = botModel else { return }
+        guard rule.sharesBoard, let model = botModel else { return }
         model.applySharedState(SharedBoardState(revealed: safe, exploded: exploded,
                                                 myFlags: [], oppFlags: Array(humanFlags)))
     }
     func pushFlag(_ index: Int, set: Bool) {
-        guard rule == .score, let model = botModel else { return }
-        if set { humanFlags.insert(index) } else { humanFlags.remove(index) }
+        guard rule.sharesBoard, let model = botModel else { return }
+        if set {
+            humanFlags.insert(index)
+        } else {
+            humanFlags.remove(index)
+            // 합동: 사람이 파트너(봇)가 꽂은 깃발을 치웠다면 봇 미러에서도 내린다(깃발이 되살아나지 않게).
+            if rule == .coop {
+                let r = index / model.cols, c = index % model.cols
+                if model.grid[r][c].isFlagged && model.grid[r][c].flagOwner == .me {
+                    model.toggleFlag(r, c)
+                }
+            }
+        }
         model.applySharedState(SharedBoardState(revealed: [], exploded: [],
                                                 myFlags: [], oppFlags: Array(humanFlags)))
     }
@@ -351,6 +373,53 @@ final class BotMatchService: MatchService {
                 try? await Task.sleep(nanoseconds: UInt64(base * jitter * 1_000_000_000))
             }
         }
+    }
+
+    // MARK: 합동(협동) — 봇이 같은 보드를 함께 푼다
+
+    /// 봇 파트너가 같은 한 판을 함께 푼다. 봇이 연 칸/꽂은 깃발은 사람 화면(공유 보드)에 반영되고,
+    /// 사람의 동작은 pushReveal/pushFlag로 봇 미러에 반영된다. 누구든 지뢰를 밟으면 양쪽 모델이
+    /// 함께 .lost가 되고, 모든 안전 칸을 열면 함께 .won이 된다(승패는 각자 보드에서 직접 판정).
+    private func startCoopBot(_ info: MatchInfo) {
+        let model = botModel ?? GameModel()
+        model.difficulty = info.difficulty
+        model.startSeededGame(seed: info.seed, safeR: info.safeR, safeC: info.safeC,
+                              rule: .coop, shared: true)
+        model.onPushReveal = { [weak self] _, _ in self?.emitBoard() }
+        model.onPushFlag   = { [weak self] _, _ in self?.emitBoard() }
+        botModel = model
+        humanFlags.removeAll()
+        scheduleCoopMoves(info.difficulty)
+    }
+
+    private func scheduleCoopMoves(_ difficulty: Difficulty) {
+        let base = Self.turnInterval(for: difficulty)
+        botTask?.cancel()
+        botTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 2_200_000_000)   // 사람이 먼저 시작할 여유
+            while !Task.isCancelled {
+                guard let self, let model = self.botModel, model.state == .playing else { return }
+                self.botActOnceCoop(on: model)
+                let jitter = Double.random(in: 0.8...1.4)
+                try? await Task.sleep(nanoseconds: UInt64(base * jitter * 1_000_000_000))
+            }
+        }
+    }
+
+    /// 합동 봇 한 수 — '확정된' 안전 칸만 연다. 확정 지뢰엔 깃발을 꽂아 사람이 피하도록 표시한다.
+    /// 추측은 하지 않는다(추측이 빗나가면 둘 다 패배하므로). 막히면 사람이 결정할 때까지 기다린다.
+    private func botActOnceCoop(on model: GameModel) {
+        let d = deductions(in: model)
+        if let safe = d.safe.first(where: {
+            !model.grid[$0.0][$0.1].isRevealed && !model.grid[$0.0][$0.1].isFlagged
+        }) {
+            model.reveal(safe.0, safe.1)                // 확실히 안전한 칸만 연다
+        } else if let mine = d.mines.first(where: {
+            !model.grid[$0.0][$0.1].isFlagged && model.grid[$0.0][$0.1].flagOwner == nil
+        }) {
+            claim(mine, on: model)                      // 확정 지뢰 표시(함께 피하기용)
+        }
+        // 확정 추론이 없으면 대기 — 위험한 추측은 사람에게 맡긴다.
     }
 
     /// 봇 한 수 — 사람처럼 둔다.

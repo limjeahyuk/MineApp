@@ -114,6 +114,80 @@ enum TutorialContent {
     ]
 }
 
+// MARK: - 기초 가이드 데이터 (처음 하는 사람용)
+
+/// 가이드 한 줄에 쓰는 아이콘 — 이모지 또는 SF Symbol(색 지정).
+enum GuideIcon {
+    case emoji(String)
+    case symbol(String, Color)
+}
+
+/// 기초 가이드 한 줄 — 아이콘 + 제목 + 설명.
+struct GuideItem: Identifiable {
+    let id = UUID()
+    let icon: GuideIcon
+    let title: String
+    let detail: String
+}
+
+enum GuideContent {
+    private static let flagRed  = Color(red: 0.90, green: 0.30, blue: 0.24)
+    private static let zoomBlue = Color(red: 0.20, green: 0.45, blue: 0.85)
+    private static let itemPurple = Color(red: 0.58, green: 0.42, blue: 0.96)
+
+    /// 기본 조작 — 탭·길게 누르기·숫자의 뜻·일괄 열기.
+    static let controls: [GuideItem] = [
+        GuideItem(
+            icon: .emoji("👆"),
+            title: "칸 열기 — 탭",
+            detail: "닫힌 칸을 가볍게 탭하면 열려요. 첫 탭은 그 칸과 둘레까지 절대 지뢰가 아니니, 안심하고 아무 데나 시작하세요."),
+        GuideItem(
+            icon: .emoji("🚩"),
+            title: "깃발 꽂기 — 길게 누르기",
+            detail: "지뢰라고 생각되는 칸을 길게 누르면 깃발이 꽂혀요. 실수로 열지 않게 표시해 두는 용도이고, 다시 길게 누르면 빠져요."),
+        GuideItem(
+            icon: .emoji("🔢"),
+            title: "숫자의 뜻",
+            detail: "열린 숫자는 그 칸과 맞닿은 8칸 안에 숨은 지뢰의 개수예요. '3'이면 둘레에 지뢰가 정확히 3개라는 뜻이에요."),
+        GuideItem(
+            icon: .symbol("hand.tap.fill", itemPurple),
+            title: "숫자 탭 = 주변 한꺼번에 열기",
+            detail: "숫자 둘레에 그 숫자만큼 깃발을 다 꽂았다면, 그 숫자를 한 번 더 탭해 남은 칸을 한꺼번에 열 수 있어요. 빠르게 푸는 핵심이에요. 단, 깃발이 틀렸으면 지뢰가 열려 지니 깃발이 확실할 때만 쓰세요."),
+    ]
+
+    /// 화면 버튼·표시 — 얼굴/깃발모드/확대/카운터/아이템/메뉴.
+    static let buttons: [GuideItem] = [
+        GuideItem(
+            icon: .emoji("🙂"),
+            title: "얼굴 버튼 — 다시 시작",
+            detail: "가운데 표정을 누르면 같은 판을 처음부터 다시 시작해요. 진행 중엔 🙂, 이기면 😎, 지면 😵 로 표정이 바뀌어요."),
+        GuideItem(
+            icon: .symbol("flag.fill", flagRed),
+            title: "깃발 모드 버튼",
+            detail: "켜면 탭만으로 깃발을 꽂아요(탭=깃발, 길게=칸 열기로 반대가 돼요). 깃발을 많이 꽂을 때 편해요."),
+        GuideItem(
+            icon: .symbol("plus.magnifyingglass", zoomBlue),
+            title: "확대 버튼",
+            detail: "보드를 크게 키워서 보고 드래그로 움직일 수 있어요. 칸이 작은 고급·최고급에서 특히 유용해요."),
+        GuideItem(
+            icon: .emoji("💣"),
+            title: "왼쪽 숫자판 — 남은 지뢰",
+            detail: "전체 지뢰 수에서 꽂은 깃발 수를 뺀 값이에요. 깃발을 꽂을수록 줄어들어, 0이 되면 깃발을 다 꽂은 거예요."),
+        GuideItem(
+            icon: .emoji("⏱️"),
+            title: "오른쪽 숫자판 — 시간",
+            detail: "시작부터 흐른 시간(초)이에요. 최고 기록과 랭킹은 이 시간으로 매겨져요."),
+        GuideItem(
+            icon: .symbol("wand.and.rays", itemPurple),
+            title: "자동깃발 아이템",
+            detail: "확실한 지뢰 칸에 깃발을 자동으로 꽂아주는 도우미예요. 아이템을 켜고 숫자칸을 고르면 그 둘레 지뢰에 깃발이 꽂혀요. (초급·중급은 우측 하단, 고급·최고급은 우측 가장자리 손잡이)"),
+        GuideItem(
+            icon: .symbol("ellipsis", Color(white: 0.6)),
+            title: "⋯ 메뉴 — 판 코드",
+            detail: "지금 판의 코드를 복사·공유할 수 있어요. 친구가 같은 코드를 입력하면 똑같은 판으로 대결할 수 있어요."),
+    ]
+}
+
 // MARK: - 미니보드 렌더러
 
 /// 튜토리얼 일러스트용 정적 미니보드.
@@ -157,8 +231,8 @@ private struct TutoCellView: View {
             Color.clear
         case .empty, .number:
             RoundedRectangle(cornerRadius: 3)
-                .fill(Color(white: 0.13))
-                .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color(white: 0.22), lineWidth: 0.5))
+                .fill(Theme.cellRevealed)
+                .overlay(RoundedRectangle(cornerRadius: 3).stroke(Theme.cellRevealedStroke, lineWidth: 0.5))
         case .mine:
             RoundedRectangle(cornerRadius: 4)
                 .fill(mineRed.opacity(0.22))
@@ -169,9 +243,9 @@ private struct TutoCellView: View {
                 .overlay(RoundedRectangle(cornerRadius: 4).stroke(safeGreen, lineWidth: 1.5))
         case .hidden, .flag:
             RoundedRectangle(cornerRadius: 3)
-                .fill(LinearGradient(colors: [Color(white: 0.34), Color(white: 0.22)],
+                .fill(LinearGradient(colors: [Theme.cellClosedTop, Theme.cellClosedBottom],
                                      startPoint: .topLeading, endPoint: .bottomTrailing))
-                .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color(white: 0.45), lineWidth: 0.5))
+                .overlay(RoundedRectangle(cornerRadius: 3).stroke(Theme.cellClosedStroke, lineWidth: 0.5))
         }
     }
 
@@ -195,49 +269,59 @@ private struct TutoCellView: View {
         }
     }
 
-    /// CellView의 숫자 색과 동일하게 맞춤.
+    /// CellView의 숫자 색과 동일하게 맞춤(라이트/다크 적응형).
     private func numberColor(_ n: Int) -> Color {
         switch n {
-        case 1: return Color(red: 0.40, green: 0.70, blue: 1.00)
-        case 2: return Color(red: 0.40, green: 0.85, blue: 0.45)
-        case 3: return Color(red: 1.00, green: 0.45, blue: 0.45)
-        case 4: return Color(red: 0.70, green: 0.58, blue: 1.00)
-        case 5: return Color(red: 1.00, green: 0.72, blue: 0.32)
-        case 6: return Color(red: 0.35, green: 0.85, blue: 0.85)
-        case 7: return Color(white: 0.92)
-        default: return Color(white: 0.62)
+        case 1: return Theme.rgb(dark: (0.40, 0.70, 1.00), light: (0.10, 0.20, 0.85))
+        case 2: return Theme.rgb(dark: (0.40, 0.85, 0.45), light: (0.10, 0.50, 0.12))
+        case 3: return Theme.rgb(dark: (1.00, 0.45, 0.45), light: (0.80, 0.05, 0.05))
+        case 4: return Theme.rgb(dark: (0.70, 0.58, 1.00), light: (0.30, 0.10, 0.55))
+        case 5: return Theme.rgb(dark: (1.00, 0.72, 0.32), light: (0.55, 0.20, 0.05))
+        case 6: return Theme.rgb(dark: (0.35, 0.85, 0.85), light: (0.05, 0.45, 0.50))
+        case 7: return Theme.text
+        default: return Theme.textSecondary
         }
     }
 }
 
 // MARK: - 튜토리얼 화면
 
-/// 지뢰찾기 공식(패턴) 튜토리얼 — 상황 일러스트 + 설명.
+/// 가이드 화면 — 상단 탭으로 [튜토리얼](기초 조작) / [공략](공식 패턴)을 나눠 본다.
 struct TutorialView: View {
     let onClose: () -> Void
 
-    private let sheetBackground = Color(red: 0.10, green: 0.11, blue: 0.13)
+    /// 상단 탭 — 튜토리얼(기초) / 공략(패턴)
+    enum Tab: String, CaseIterable, Identifiable {
+        case basics = "튜토리얼"
+        case patterns = "공략"
+        var id: String { rawValue }
+    }
+    @State private var tab: Tab = .basics
+
+    private let sheetBackground = Theme.surface
+    private let accent = Color(red: 0.25, green: 0.55, blue: 0.95)
     private let mineRed = Color(red: 0.92, green: 0.34, blue: 0.34)
     private let safeGreen = Color(red: 0.30, green: 0.78, blue: 0.48)
 
     var body: some View {
         NavigationStack {
-            ScrollView(showsIndicators: false) {
-                VStack(spacing: 16) {
-                    intro
-                    legend
-                    ForEach(TutorialContent.lessons) { lesson in
-                        lessonCard(lesson)
+            VStack(spacing: 0) {
+                tabBar
+                ScrollView(showsIndicators: false) {
+                    Group {
+                        switch tab {
+                        case .basics:   basicsTab
+                        case .patterns: patternsTab
+                        }
                     }
-                    Spacer(minLength: 0)
+                    .padding(.horizontal, 18)
+                    .padding(.top, 8)
+                    .padding(.bottom, 28)
                 }
-                .padding(.horizontal, 18)
-                .padding(.top, 14)
-                .padding(.bottom, 28)
             }
             .frame(maxWidth: .infinity)
             .background(sheetBackground.ignoresSafeArea())
-            .navigationTitle("공략 튜토리얼")
+            .navigationTitle("가이드")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -245,21 +329,142 @@ struct TutorialView: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
     }
 
-    private var intro: some View {
+    // MARK: 상단 탭 바
+
+    private var tabBar: some View {
+        HStack(spacing: 8) {
+            ForEach(Tab.allCases) { t in
+                Button {
+                    Haptics.tap()
+                    withAnimation(.easeInOut(duration: 0.15)) { tab = t }
+                } label: {
+                    Text(t.rawValue)
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundColor(tab == t ? .white : Theme.textSecondary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 42)
+                        .background(RoundedRectangle(cornerRadius: 11)
+                            .fill(tab == t ? accent : Theme.fill))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 12)
+        .padding(.bottom, 8)
+    }
+
+    // MARK: 튜토리얼 탭 — 게임 목표 · 기본 조작 · 화면 버튼
+
+    private var basicsTab: some View {
+        VStack(spacing: 14) {
+            objectiveCard
+            sectionHeader("🕹️ 기본 조작")
+            ForEach(GuideContent.controls) { guideRow($0) }
+            sectionHeader("🔘 화면 버튼·표시")
+            ForEach(GuideContent.buttons) { guideRow($0) }
+        }
+    }
+
+    // MARK: 공략 탭 — 자주 나오는 공식(패턴)
+
+    private var patternsTab: some View {
+        VStack(spacing: 14) {
+            patternsIntro
+            legend
+            ForEach(TutorialContent.lessons) { lesson in
+                lessonCard(lesson)
+            }
+        }
+    }
+
+    private var patternsIntro: some View {
         VStack(spacing: 6) {
             Text("🧠 지뢰찾기 공식")
-                .font(.system(size: 18, weight: .heavy, design: .rounded))
+                .font(.system(size: 17, weight: .heavy, design: .rounded))
                 .foregroundColor(.white)
             Text("자주 나오는 패턴을 익히면 찍지 않고도 풀 수 있어요.")
                 .font(.system(size: 13))
-                .foregroundColor(Color(white: 0.55))
+                .foregroundColor(Theme.textSecondary)
                 .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 4)
+        .padding(.bottom, 2)
+    }
+
+    /// 게임 목표 — 가이드 맨 위 강조 카드.
+    private var objectiveCard: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Text("🎯").font(.system(size: 26))
+            VStack(alignment: .leading, spacing: 4) {
+                Text("게임 목표")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundColor(.white)
+                Text("지뢰가 숨은 칸을 피해, 지뢰가 없는 칸을 모두 열면 승리예요. 지뢰를 열면 그 판은 끝나요. 숫자를 단서로 지뢰 위치를 추리하는 게 핵심이에요.")
+                    .font(.system(size: 13))
+                    .foregroundColor(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 16)
+                .fill(Theme.fill)
+                .overlay(RoundedRectangle(cornerRadius: 16)
+                    .stroke(Color(red: 0.95, green: 0.78, blue: 0.30).opacity(0.5), lineWidth: 1))
+        )
+    }
+
+    /// 섹션 구분 헤더.
+    private func sectionHeader(_ text: String) -> some View {
+        HStack {
+            Text(text)
+                .font(.system(size: 15, weight: .heavy, design: .rounded))
+                .foregroundColor(Theme.text)
+            Spacer()
+        }
+        .padding(.top, 4)
+    }
+
+    /// 기초 가이드 한 줄 카드 — 아이콘 배지 + 제목 + 설명.
+    private func guideRow(_ item: GuideItem) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            guideBadge(item.icon)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.title)
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundColor(Theme.text)
+                Text(item.detail)
+                    .font(.system(size: 13))
+                    .foregroundColor(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 14).fill(Theme.fill))
+    }
+
+    /// 아이콘 배지 — 이모지/SF Symbol 공용.
+    @ViewBuilder
+    private func guideBadge(_ icon: GuideIcon) -> some View {
+        Group {
+            switch icon {
+            case .emoji(let e):
+                Text(e).font(.system(size: 22))
+            case .symbol(let name, let color):
+                Image(systemName: name)
+                    .font(.system(size: 19, weight: .semibold))
+                    .foregroundColor(color)
+            }
+        }
+        .frame(width: 44, height: 44)
+        .background(RoundedRectangle(cornerRadius: 11).fill(Theme.fillElevated))
     }
 
     /// 색 의미 안내 (지뢰=빨강, 안전=초록)
@@ -270,7 +475,7 @@ struct TutorialView: View {
         }
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity)
-        .background(RoundedRectangle(cornerRadius: 12).fill(Color(white: 0.14)))
+        .background(RoundedRectangle(cornerRadius: 12).fill(Theme.fill))
     }
 
     private func legendItem(color: Color, icon: String, text: String) -> some View {
@@ -281,7 +486,7 @@ struct TutorialView: View {
                 .frame(width: 18, height: 18)
             Text(text)
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundColor(Color(white: 0.8))
+                .foregroundColor(Theme.text)
         }
     }
 
@@ -300,7 +505,7 @@ struct TutorialView: View {
 
             Text(lesson.detail)
                 .font(.system(size: 13))
-                .foregroundColor(Color(white: 0.62))
+                .foregroundColor(Theme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             TutoBoardView(board: lesson.board)
@@ -318,11 +523,11 @@ struct TutorialView: View {
             }
             .padding(.horizontal, 12).padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 10).fill(Color(white: 0.10)))
+            .background(RoundedRectangle(cornerRadius: 10).fill(Theme.bg))
         }
         .padding(16)
         .frame(maxWidth: .infinity)
-        .background(RoundedRectangle(cornerRadius: 16).fill(Color(white: 0.15)))
+        .background(RoundedRectangle(cornerRadius: 16).fill(Theme.fill))
     }
 }
 

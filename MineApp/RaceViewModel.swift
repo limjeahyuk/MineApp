@@ -10,6 +10,10 @@ final class RaceViewModel: ObservableObject {
     @Published private(set) var flow: Flow = .searching
     @Published private(set) var opponent = OpponentStatus()
     @Published private(set) var result: RaceResult?
+    @Published private(set) var opponentLeft = false   // 상대 이탈로 인한 부전승 여부(결과 문구용)
+    @Published private(set) var afkWarning = false      // 자리비움 경고 배너 표시 여부
+    @Published private(set) var afkRemaining = 0        // 항복까지 남은 시간(초) — 경고 배너용
+    @Published var shouldExit = false                   // 자리비움 항복 등으로 화면을 자동으로 닫아야 할 때
     @Published private(set) var match: MatchInfo?
     @Published private(set) var roomCode: String?      // 방 만들기 시 발급된 코드
     @Published private(set) var failure: MatchError?   // 매칭 실패(코드 오류 등)
@@ -43,6 +47,12 @@ final class RaceViewModel: ObservableObject {
 
         // 상대 상태 수신
         service.onOpponent = { [weak self] status in self?.handleOpponent(status) }
+
+        // 상대가 나가면 즉시 승리(부전승)
+        service.onOpponentLeft = { [weak self] in self?.handleOpponentLeft() }
+
+        // 내 조작이 있으면 자리비움 타이머 리셋
+        game.onLocalAction = { [weak self] in self?.registerActivity() }
 
         // 지뢰 대결(공유 보드): 내 동작을 상대에게 내보내고, 상대 동작을 내 보드에 반영한다.
         game.onPushReveal = { [weak self] safe, exploded in self?.service.pushReveal(safe, exploded: exploded) }
@@ -85,6 +95,9 @@ final class RaceViewModel: ObservableObject {
         self.mode = mode
         flow = .searching
         result = nil
+        opponentLeft = false
+        afkWarning = false
+        shouldExit = false
         roomCode = nil
         failure = nil
         opponent = OpponentStatus()
@@ -94,11 +107,12 @@ final class RaceViewModel: ObservableObject {
                 let info = try await self.matchInfo(for: mode)
                 self.match = info
                 self.game.difficulty = info.difficulty
-                // 지뢰 대결은 한 보드를 실시간 공유한다.
+                // 지뢰 대결·합동은 한 보드를 실시간 공유한다.
                 self.game.startSeededGame(seed: info.seed, safeR: info.safeR, safeC: info.safeC,
-                                          rule: info.rule, shared: info.rule == .score)
+                                          rule: info.rule, shared: info.rule.sharesBoard)
                 self.flow = .racing
                 self.service.beginRace()
+                self.startAfkTimer()
             } catch is CancellationError {
                 // 취소됨 — 화면 닫힘에 맡김
             } catch {
@@ -125,6 +139,7 @@ final class RaceViewModel: ObservableObject {
     }
 
     func leave() {
+        stopAfkTimer()
         service.leave()
     }
 
@@ -171,6 +186,10 @@ final class RaceViewModel: ObservableObject {
     private func handleOpponent(_ status: OpponentStatus) {
         opponent = status
         guard flow == .racing, result == nil else { return }
+        // 합동: 승패는 공유 보드로 직접 판정한다. 파트너가 보드를 끝내면 그 마지막 칸들이
+        // 공유 보드로 전달돼 내 쪽 checkWin이 함께 승리시키고, 지뢰를 밟으면 exploded가 전달돼
+        // 함께 패배시킨다. 그래서 상대의 phase로 결과를 내면(아래) 안 된다(파트너 클리어=내 패배가 돼버림).
+        if game.rule == .coop { return }
         if status.phase == .won {
             // 상대가 보드를 먼저 끝냈다.
             if game.rule == .score {
@@ -182,7 +201,64 @@ final class RaceViewModel: ObservableObject {
         }
     }
 
+    /// 상대 이탈. 진행 중일 때만(이미 결과가 정해졌으면 무시).
+    /// - 대전(스피드/지뢰 대결): 부전승.
+    /// - 합동: 함께 풀어야 끝나므로 파트너가 나가면 한 판은 종료(미클리어). 승리로 치지 않는다.
+    private func handleOpponentLeft() {
+        guard flow == .racing, result == nil else { return }
+        opponentLeft = true
+        finish(game.rule == .coop ? .lose : .win)
+    }
+
+    // MARK: - 자리비움(AFK) 항복
+    // 30초 동안 아무 조작이 없으면 경고 배너를 띄우고, 그로부터 90초(총 120초)가 지나면
+    // 항복(패배) 처리하고 매치에서 나간다(상대는 부전승).
+    private var afkTimer: Timer?
+    private var lastActivity = Date()
+    private let afkWarnSeconds: TimeInterval = 30
+    private let afkForfeitSeconds: TimeInterval = 120   // 경고(30초) 후 90초
+
+    private func startAfkTimer() {
+        lastActivity = Date()
+        afkWarning = false
+        afkTimer?.invalidate()
+        afkTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.checkAfk() }
+        }
+    }
+
+    private func stopAfkTimer() {
+        afkTimer?.invalidate(); afkTimer = nil
+        afkWarning = false
+    }
+
+    private func registerActivity() {
+        lastActivity = Date()
+        if afkWarning { afkWarning = false }
+    }
+
+    private func checkAfk() {
+        guard flow == .racing, result == nil else { stopAfkTimer(); return }
+        let idle = Date().timeIntervalSince(lastActivity)
+        if idle >= afkForfeitSeconds {
+            forfeitByAfk()
+        } else if idle >= afkWarnSeconds {
+            afkRemaining = max(0, Int((afkForfeitSeconds - idle).rounded(.up)))
+            if !afkWarning { afkWarning = true }
+        }
+    }
+
+    /// 자리비움 항복: 패배로 기록하고 매치에서 나간 뒤(상대는 부전승) 화면을 닫는다.
+    private func forfeitByAfk() {
+        guard flow == .racing, result == nil else { return }
+        stopAfkTimer()
+        RankingStore.shared.recordRace(.lose)   // 항복 = 패배 기록
+        service.leave()                         // 상대에게 "나감" 전달 → 상대 부전승
+        shouldExit = true                       // 뷰가 화면을 닫는다
+    }
+
     private func finish(_ r: RaceResult) {
+        stopAfkTimer()
         result = r
         flow = .finished
         RankingStore.shared.recordRace(r)   // 대전 전적(승/패/무) 누적

@@ -4,6 +4,10 @@ import Foundation
 // `--matchtest` 인자로 실행하면 RootView가 떠서 한 번 돌리고 종료한다.
 // SDK가 없는 빌드에서는 통째로 비활성화된다.
 #if canImport(FirebaseFirestore)
+import FirebaseFirestore
+#if canImport(FirebaseAuth)
+import FirebaseAuth
+#endif
 
 @MainActor
 enum MatchSelfTest {
@@ -112,6 +116,70 @@ enum MatchSelfTest {
     private static func finish(_ message: String) {
         NSLog("MATCHTEST: 결과 → \(message)")
         NSLog("MATCHTEST: ── 종료 ──")
+        exit(0)
+    }
+}
+
+// 랭킹(scores) 보안 규칙 검증 — `--rankingtest`.
+// 익명 로그인 후 scores에 직접 쓰고(서버 확정) 서버에서 다시 읽어,
+// 규칙이 인증 사용자에게 읽기·쓰기를 허용하는지 확인한다. 캐시 거짓통과를 피해 source:.server로 읽는다.
+@MainActor
+enum RankingSelfTest {
+    static func run() async {
+        NSLog("RANKTEST: ── 시작 ──")
+        let db = Firestore.firestore(database: "mineappdatabase")
+        // 실제 랭킹을 더럽히지 않도록 합성 deviceId + 매우 큰 시간(최하위 정렬)을 쓴다.
+        let testDevice = "ruletest_" + UUID().uuidString.prefix(8)
+        let diff = Difficulty.beginner.rawValue
+        let docId = "\(testDevice)_\(diff)"
+
+        // 0) 익명 로그인 보장(규칙: auth != null)
+        #if canImport(FirebaseAuth)
+        do {
+            if Auth.auth().currentUser == nil { _ = try await Auth.auth().signInAnonymously() }
+            NSLog("RANKTEST: 익명 로그인 OK (uid=\(Auth.auth().currentUser?.uid ?? "nil"))")
+        } catch {
+            finish("FAIL — 익명 로그인 실패: \(error). Authentication 익명 사용 ON 확인.")
+            return
+        }
+        #endif
+
+        // 1) 쓰기 — 규칙이 막으면 여기서 throw
+        do {
+            try await db.collection("scores").document(docId).setData([
+                "name": "RULETEST", "difficulty": diff, "timeSec": 99_999,
+                "deviceId": testDevice, "createdAt": FieldValue.serverTimestamp()
+            ], merge: true)
+            NSLog("RANKTEST: ✓ 쓰기 성공 — docId=\(docId)")
+        } catch {
+            finish("FAIL — scores 쓰기 거부: \(error). 콘솔에 'match /scores/{id} ... write' 규칙 확인.")
+            return
+        }
+
+        // 2) 서버에서 직접 읽기 — 규칙이 막으면 throw, 통과하면 방금 쓴 문서가 보여야 함
+        do {
+            let snap = try await db.collection("scores")
+                .whereField("difficulty", isEqualTo: diff)
+                .limit(to: 300)
+                .getDocuments(source: .server)
+            let mine = snap.documents.first { $0.documentID == docId }
+            if mine != nil {
+                NSLog("RANKTEST: ✓ 서버 읽기에서 테스트 문서 확인 — scores 총 \(snap.documents.count)건")
+                try? await db.collection("scores").document(docId).delete()   // 정리
+                finish("PASS — scores 읽기·쓰기 모두 통과(랭킹 공유 정상). 테스트 문서 정리 완료.")
+            } else {
+                try? await db.collection("scores").document(docId).delete()
+                finish("FAIL — 쓴 문서가 서버 읽기에 없음(예상치 못한 상태).")
+            }
+        } catch {
+            try? await db.collection("scores").document(docId).delete()
+            finish("FAIL — scores 읽기 거부: \(error). 콘솔에 'match /scores/{id} ... read' 규칙 확인.")
+        }
+    }
+
+    private static func finish(_ message: String) {
+        NSLog("RANKTEST: 결과 → \(message)")
+        NSLog("RANKTEST: ── 종료 ──")
         exit(0)
     }
 }
