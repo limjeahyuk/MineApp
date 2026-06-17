@@ -12,7 +12,7 @@ RootView (StartView.swift)
  ├─ 홈 화면 없음(launch == nil) → StartView : 난이도/모드/규칙 선택
  └─ launch 선택됨 → 게임 화면 분기 (GameLaunch enum)
       ├─ .solo        → ContentView          (혼자)
-      ├─ .quickRace   → MultiplayerView(.quick)  (자동 대기열)
+      ├─ .quickRace   → MultiplayerView(.quick)  (자동 대기열, 규칙 선택)
       ├─ .bot         → MultiplayerView(.bot)    (오프라인 봇)
       ├─ .hostRoom    → MultiplayerView(.host)   (방 만들기)
       └─ .joinRoom    → MultiplayerView(.join)   (코드로 참가)
@@ -66,11 +66,11 @@ RootView (StartView.swift)
 - `RaceRule` — `.speed` / `.score`(지뢰 사냥), 표시용 title/subtitle.
 - `MatchInfo` — 서버가 양쪽에 동일 전달: `seed / difficulty / safeR / safeC / opponentName / rule`.
 - `OpponentStatus` — 상대 진행률·phase·시간·점수.
-- `RaceMode` — 레이스 진입 방식: `.quick / .bot / .host(d,rule) / .join(code)`.
+- `RaceMode` — 레이스 진입 방식: `.quick(d,rule) / .bot(d,rule) / .host(d,rule) / .join(code)`.
 - `MatchError` — `roomNotFound / roomFull / cancelled`.
 - `RoomCode` — 헷갈리는 글자(0·O·1·I·L) 제외 6자리 코드 생성/정규화.
 - **`MatchService` (프로토콜)** — 매칭/동기화 추상화:
-  - `find(difficulty:)` 자동 대기열 / `createRoom(difficulty:rule:)` 방 만들기 / `joinRoom(code:)` 참가
+  - `find(difficulty:rule:)` 자동 대기열(같은 난이도·규칙끼리 매칭) / `createRoom(difficulty:rule:)` 방 만들기 / `joinRoom(code:)` 참가
   - `beginRace()` / `report(progress:phase:elapsed:score:)` / `leave()`
   - 콜백: `onOpponent`(상대 상태), `onRoomCode`(발급된 코드)
 - **`MockMatchService`** — 오프라인 구현. 봇이 18~34초 사이 랜덤 완주 시뮬레이션. 코드 입력해도 봇과 매칭.
@@ -94,7 +94,7 @@ RootView (StartView.swift)
 
 ## 4. 화면 / 입력
 
-- **`StartView.swift`** — 홈. `RootView`가 `GameLaunch`로 화면 전환. 난이도 카드 + "함께하기"(멀티/방 코드) + 난이도/규칙 선택 시트(`DifficultyPicker`).
+- **`StartView.swift`** — 홈. `RootView`가 `GameLaunch`로 화면 전환. **솔로 / 멀티** 두 카드 + 아이콘 행(랭킹·내정보·환경설정). 솔로 → 난이도 선택 시트(`DifficultyPicker`), 멀티 → `MultiMenuSheet`(레이스·봇·친구) → 난이도·규칙 선택 시트. 멀티 레이스·봇·방 만들기 모두 스피드/지뢰 대결 규칙을 고른다. `ProfileView`(내 정보) / `SettingsView`(닉네임·햅틱) 시트 포함.
 - **`ContentView.swift`** — 싱글/오프라인 판코드 게임 화면. 반응형 보드(화면 너비에 맞춰 칸 크기 조절, 큰 판은 스크롤), 좌상단 홈 버튼, 대전 모드일 때만 판 코드 패널.
 - **`BoardView.swift`** — 그리드 레이아웃.
 - **`CellView.swift`** — 한 칸. 탭=열기, 롱프레스=깃발. 숫자 색상·지뢰·깃발·오답(❌) 렌더.

@@ -2,6 +2,9 @@ import SwiftUI
 import UIKit
 
 import FirebaseCore
+#if canImport(FirebaseAuth)
+import FirebaseAuth
+#endif
 
 
 /// 화면 방향 제어용 — ContentView가 난이도에 따라 orientationLock을 갱신한다.
@@ -15,6 +18,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey : Any]? = nil) -> Bool {
         FirebaseApp.configure()
+        // 익명 인증: 사용자에겐 보이지 않는 백그라운드 토큰 발급.
+        // 보안 규칙이 auth != null 을 요구하므로 매칭 전에 미리 로그인해 둔다.
+        #if canImport(FirebaseAuth)
+        if Auth.auth().currentUser == nil {
+            Auth.auth().signInAnonymously()
+        }
+        #endif
         return true
     }
 }

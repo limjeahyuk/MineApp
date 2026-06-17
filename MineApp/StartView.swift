@@ -3,7 +3,7 @@ import SwiftUI
 /// 홈에서 시작할 수 있는 게임 종류 (난이도 포함)
 enum GameLaunch: Identifiable {
     case solo(Difficulty)
-    case quickRace(Difficulty)               // 자동 대기열 매칭
+    case quickRace(Difficulty, RaceRule)     // 자동 대기열 매칭 (규칙 선택)
     case bot(Difficulty, RaceRule)           // 봇과 대전 (규칙 선택)
     case hostRoom(Difficulty, RaceRule)      // 방 만들기(코드 발급, 규칙 선택)
     case joinRoom(code: String)              // 코드로 참가
@@ -11,7 +11,7 @@ enum GameLaunch: Identifiable {
     var id: String {
         switch self {
         case .solo(let d):         return "solo-\(d.rawValue)"
-        case .quickRace(let d):    return "quick-\(d.rawValue)"
+        case .quickRace(let d, let r): return "quick-\(d.rawValue)-\(r.rawValue)"
         case .bot(let d, let r):   return "bot-\(d.rawValue)-\(r.rawValue)"
         case .hostRoom(let d, let r): return "host-\(d.rawValue)-\(r.rawValue)"
         case .joinRoom(let c):     return "join-\(c)"
@@ -21,7 +21,7 @@ enum GameLaunch: Identifiable {
     /// 시작 시 가로 화면이 필요한지(참가는 매칭 전이라 세로로 시작 후 보정).
     var prefersLandscape: Bool {
         switch self {
-        case .solo(let d), .quickRace(let d), .bot(let d, _), .hostRoom(let d, _):
+        case .solo(let d), .quickRace(let d, _), .bot(let d, _), .hostRoom(let d, _):
             return d.prefersLandscape
         case .joinRoom:
             return false
@@ -50,8 +50,8 @@ struct RootView: View {
         switch launch {
         case .solo(let d):
             ContentView(initialDifficulty: d, onHome: goHome)
-        case .quickRace(let d):
-            MultiplayerView(mode: .quick(d), onClose: goHome)
+        case .quickRace(let d, let rule):
+            MultiplayerView(mode: .quick(d, rule), onClose: goHome)
         case .bot(let d, let rule):
             MultiplayerView(mode: .bot(d, rule), onClose: goHome)
         case .hostRoom(let d, let rule):
@@ -74,22 +74,190 @@ struct RootView: View {
     }
 }
 
-/// 시작 페이지 — 혼자(난이도 카드) + 함께하기(멀티/대전)에서 골라 시작한다.
+/// 시작 페이지 — 솔로 / 멀티 두 갈래로만 나눠 깔끔하게 시작한다.
+/// 솔로를 누르면 난이도 선택 시트, 멀티를 누르면 대전 메뉴 시트가 뜬다.
 struct StartView: View {
     let onLaunch: (GameLaunch) -> Void
 
-    /// 난이도 선택 시트를 띄울 함께하기 모드 (nil이면 닫힘)
-    @State private var pickerFor: MultiMode? = nil
-    /// 친구와 대전(방 코드) 시트 표시 여부
-    @State private var showFriend = false
+    /// 솔로 난이도 선택 시트 표시 여부
+    @State private var showSolo = false
+    /// 멀티 메뉴(레이스·봇·친구) 시트 표시 여부
+    @State private var showMulti = false
     /// 랭킹 화면 표시 여부
     @State private var showRanking = false
+    /// 공략 튜토리얼 시트 표시 여부
+    @State private var showTutorial = false
+    /// 내 정보 시트 표시 여부
+    @State private var showProfile = false
+    /// 환경설정 시트 표시 여부
+    @State private var showSettings = false
 
     private let appBackground = Color(red: 0.07, green: 0.08, blue: 0.10)
     private let contentMaxWidth: CGFloat = 460
 
-    /// 시작 전 난이도 선택이 필요한 "함께하기" 모드
-    enum MultiMode: Int, Identifiable, CaseIterable {
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: 16) {
+                titleBlock
+                    .padding(.bottom, 6)
+                modeCards
+                iconRow
+            }
+            .frame(maxWidth: contentMaxWidth)
+            .padding(.horizontal, 20)
+            .padding(.top, 44)
+            .padding(.bottom, 24)
+            .frame(maxWidth: .infinity)
+        }
+        .background(appBackground.ignoresSafeArea())
+        .sheet(isPresented: $showProfile) {
+            ProfileView(onClose: { showProfile = false })
+        }
+        .sheet(isPresented: $showSettings) {
+            SettingsView(onClose: { showSettings = false })
+        }
+        .sheet(isPresented: $showSolo) {
+            DifficultyPicker(title: "솔로 플레이", showRule: false) { d, _ in
+                showSolo = false
+                onLaunch(.solo(d))
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showMulti) {
+            MultiMenuSheet { launch in
+                showMulti = false
+                onLaunch(launch)
+            }
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showRanking) {
+            RankingView(onClose: { showRanking = false })
+        }
+        .sheet(isPresented: $showTutorial) {
+            TutorialView(onClose: { showTutorial = false })
+        }
+    }
+
+    // MARK: 메인 — 솔로 / 멀티 카드
+
+    private var modeCards: some View {
+        VStack(spacing: 12) {
+            modeCard(
+                emoji: "🎯",
+                title: "솔로 플레이",
+                subtitle: "초급 · 중급 · 고급 난이도 도전",
+                color: Color(red: 0.25, green: 0.55, blue: 0.95)
+            ) { showSolo = true }
+
+            modeCard(
+                emoji: "🏁",
+                title: "멀티 플레이",
+                subtitle: "실시간 레이스 · 봇 대전 · 친구 초대",
+                color: Color(red: 0.20, green: 0.62, blue: 0.50)
+            ) { showMulti = true }
+        }
+    }
+
+    private func modeCard(emoji: String, title: String, subtitle: String,
+                          color: Color, action: @escaping () -> Void) -> some View {
+        Button {
+            Haptics.tap()
+            action()
+        } label: {
+            HStack(spacing: 16) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 16)
+                        .fill(color.opacity(0.20))
+                        .frame(width: 60, height: 60)
+                    Text(emoji).font(.system(size: 30))
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title)
+                        .font(.system(size: 20, weight: .bold))
+                        .foregroundColor(.white)
+                    Text(subtitle)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(Color(white: 0.6))
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundColor(Color(white: 0.4))
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 20)
+            .background(
+                RoundedRectangle(cornerRadius: 18)
+                    .fill(Color(white: 0.13))
+                    .overlay(RoundedRectangle(cornerRadius: 18)
+                        .stroke(color.opacity(0.4), lineWidth: 1))
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: 아이콘 행 — 랭킹 / 내정보 / 환경설정
+
+    private var iconRow: some View {
+        HStack(spacing: 12) {
+            iconButton(systemName: "graduationcap.fill", label: "공략") { showTutorial = true }
+            iconButton(systemName: "trophy.fill", label: "랭킹") { showRanking = true }
+            iconButton(systemName: "person.fill", label: "내 정보") { showProfile = true }
+            iconButton(systemName: "gearshape.fill", label: "설정") { showSettings = true }
+        }
+        .padding(.top, 4)
+    }
+
+    private func iconButton(systemName: String, label: String, action: @escaping () -> Void) -> some View {
+        Button {
+            Haptics.tap()
+            action()
+        } label: {
+            VStack(spacing: 6) {
+                Image(systemName: systemName)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundColor(Color(white: 0.75))
+                    .frame(width: 46, height: 46)
+                    .background(Circle().fill(Color(white: 0.14)))
+                Text(label)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(Color(white: 0.55))
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: 타이틀
+
+    private var titleBlock: some View {
+        VStack(spacing: 8) {
+            Text("💣").font(.system(size: 52))
+            Text("지뢰 찾기")
+                .font(.system(size: 30, weight: .heavy, design: .rounded))
+                .foregroundColor(.white)
+            Text("플레이 모드를 선택하세요")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundColor(Color(white: 0.55))
+        }
+    }
+}
+
+/// 멀티 메뉴 시트 — 멀티 카드를 누르면 뜨며, 실시간 레이스 / 봇 대전 / 친구와 대전을 고른다.
+private struct MultiMenuSheet: View {
+    let onLaunch: (GameLaunch) -> Void
+
+    /// 난이도 선택 시트를 띄울 모드 (nil이면 닫힘)
+    @State private var pickerFor: Mode? = nil
+    /// 친구와 대전(방 코드) 시트 표시 여부
+    @State private var showFriend = false
+
+    private let sheetBackground = Color(red: 0.10, green: 0.11, blue: 0.13)
+
+    /// 시작 전 난이도 선택이 필요한 멀티 모드
+    enum Mode: Int, Identifiable, CaseIterable {
         case multiplayer, bot
         var id: Int { rawValue }
         var title: String {
@@ -120,25 +288,27 @@ struct StartView: View {
 
     var body: some View {
         ScrollView(showsIndicators: false) {
-            VStack(spacing: 18) {
-                titleBlock
-                soloSection
-                multiSection
-                rankingButton
-                footer
+            VStack(spacing: 14) {
+                header
+                HStack(spacing: 10) {
+                    modeButton(.multiplayer)
+                    modeButton(.bot)
+                }
+                friendButton
+                Spacer(minLength: 0)
             }
-            .frame(maxWidth: contentMaxWidth)
             .padding(.horizontal, 20)
-            .padding(.top, 28)
-            .padding(.bottom, 24)
-            .frame(maxWidth: .infinity)
+            .padding(.top, 22)
+            .padding(.bottom, 28)
         }
-        .background(appBackground.ignoresSafeArea())
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(sheetBackground.ignoresSafeArea())
+        .preferredColorScheme(.dark)
         .sheet(item: $pickerFor) { mode in
-            DifficultyPicker(title: mode.title, showRule: mode == .bot) { d, rule in
+            DifficultyPicker(title: mode.title, showRule: true) { d, rule in
                 pickerFor = nil
                 switch mode {
-                case .multiplayer: onLaunch(.quickRace(d))
+                case .multiplayer: onLaunch(.quickRace(d, rule))
                 case .bot:         onLaunch(.bot(d, rule))
                 }
             }
@@ -153,119 +323,41 @@ struct StartView: View {
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
         }
-        .sheet(isPresented: $showRanking) {
-            RankingView(onClose: { showRanking = false })
-        }
     }
 
-    // MARK: 랭킹 진입
-
-    /// 난이도별 최고 기록 + 전체 랭킹 보기
-    private var rankingButton: some View {
-        Button {
-            Haptics.tap()
-            showRanking = true
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "trophy.fill")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundColor(.black)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("랭킹")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundColor(.black)
-                    Text("난이도별 최고 기록 · 전체 순위")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(.black.opacity(0.65))
-                }
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundColor(.black.opacity(0.55))
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-            .background(RoundedRectangle(cornerRadius: 16).fill(Color(red: 0.95, green: 0.78, blue: 0.30)))
-        }
-        .buttonStyle(.plain)
-    }
-
-    // MARK: 타이틀
-
-    private var titleBlock: some View {
-        VStack(spacing: 8) {
-            Text("💣").font(.system(size: 52))
-            Text("지뢰 찾기")
-                .font(.system(size: 30, weight: .heavy, design: .rounded))
+    private var header: some View {
+        VStack(spacing: 4) {
+            Text("멀티 플레이")
+                .font(.system(size: 18, weight: .bold))
                 .foregroundColor(.white)
-            Text("난이도를 선택해 시작하세요")
-                .font(.system(size: 14, weight: .medium))
+            Text("대전 방식을 선택하세요")
+                .font(.system(size: 13))
                 .foregroundColor(Color(white: 0.55))
         }
     }
 
-    // MARK: 혼자 (난이도 카드)
-
-    private var soloSection: some View {
-        VStack(spacing: 10) {
-            ForEach(Difficulty.allCases) { soloCard($0) }
-        }
-    }
-
-    private func soloCard(_ d: Difficulty) -> some View {
+    private func modeButton(_ mode: Mode) -> some View {
         Button {
             Haptics.tap()
-            onLaunch(.solo(d))
+            pickerFor = mode
         } label: {
-            HStack(spacing: 14) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 12)
-                        .fill(accent(d).opacity(0.18))
-                        .frame(width: 48, height: 48)
-                    Text(badge(d)).font(.system(size: 24))
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(d.rawValue)
-                        .font(.system(size: 18, weight: .bold))
-                        .foregroundColor(.white)
-                    Text("\(d.rows) × \(d.cols) · 지뢰 \(d.mineCount)")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundColor(Color(white: 0.55))
-                }
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundColor(Color(white: 0.4))
+            VStack(spacing: 7) {
+                Image(systemName: mode.icon)
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundColor(.white)
+                Text(mode.title)
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundColor(.white)
+                Text(mode.subtitle)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(Color(white: 0.9))
             }
-            .padding(.horizontal, 15)
-            .padding(.vertical, 12)
-            .background(
-                RoundedRectangle(cornerRadius: 15)
-                    .fill(Color(white: 0.13))
-                    .overlay(RoundedRectangle(cornerRadius: 15)
-                        .stroke(accent(d).opacity(0.35), lineWidth: 1))
-            )
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .frame(height: 104)
+            .background(RoundedRectangle(cornerRadius: 16).fill(mode.color))
         }
         .buttonStyle(.plain)
-    }
-
-    // MARK: 함께하기 (멀티 / 봇)
-
-    private var multiSection: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 8) {
-                divider
-                Text("함께하기")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(Color(white: 0.45))
-                divider
-            }
-            HStack(spacing: 10) {
-                multiButton(.multiplayer)
-                multiButton(.bot)
-            }
-            friendButton
-        }
     }
 
     /// 방 코드로 친구를 초대해 실시간 대결
@@ -296,60 +388,6 @@ struct StartView: View {
             .background(RoundedRectangle(cornerRadius: 16).fill(Color(red: 0.55, green: 0.35, blue: 0.85)))
         }
         .buttonStyle(.plain)
-    }
-
-    private var divider: some View {
-        Rectangle().fill(Color(white: 0.2)).frame(height: 1)
-    }
-
-    private func multiButton(_ mode: MultiMode) -> some View {
-        Button {
-            Haptics.tap()
-            pickerFor = mode
-        } label: {
-            VStack(spacing: 7) {
-                Image(systemName: mode.icon)
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundColor(.white)
-                Text(mode.title)
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundColor(.white)
-                Text(mode.subtitle)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(Color(white: 0.9))
-            }
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: .infinity)
-            .frame(height: 104)
-            .background(RoundedRectangle(cornerRadius: 16).fill(mode.color))
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var footer: some View {
-        Text("탭으로 칸 열기 · 길게 눌러 깃발")
-            .font(.system(size: 12))
-            .foregroundColor(Color(white: 0.4))
-            .padding(.top, 2)
-    }
-
-    // 난이도별 강조색 / 아이콘
-    private func accent(_ d: Difficulty) -> Color {
-        switch d {
-        case .beginner:     return Color(red: 0.30, green: 0.78, blue: 0.45)
-        case .intermediate: return Color(red: 0.25, green: 0.55, blue: 0.95)
-        case .expert:       return Color(red: 0.95, green: 0.55, blue: 0.25)
-        case .ultimate:     return Color(red: 0.80, green: 0.35, blue: 0.85)
-        }
-    }
-
-    private func badge(_ d: Difficulty) -> String {
-        switch d {
-        case .beginner:     return "🌱"
-        case .intermediate: return "⚡️"
-        case .expert:       return "🔥"
-        case .ultimate:     return "👑"
-        }
     }
 }
 
@@ -584,6 +622,188 @@ private struct FriendRoomSheet: View {
 
     private var divider: some View {
         Rectangle().fill(Color(white: 0.2)).frame(height: 1)
+    }
+}
+
+// MARK: - 내 정보
+
+/// 내 정보 시트 — 닉네임 + 난이도별 솔로 최고 기록·클리어 횟수(로컬).
+private struct ProfileView: View {
+    let onClose: () -> Void
+    @ObservedObject private var store = RankingStore.shared
+
+    private let sheetBackground = Color(red: 0.10, green: 0.11, blue: 0.13)
+
+    var body: some View {
+        NavigationStack {
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 18) {
+                    profileHeader
+                    recordList
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 20)
+                .padding(.bottom, 28)
+            }
+            .frame(maxWidth: .infinity)
+            .background(sheetBackground.ignoresSafeArea())
+            .navigationTitle("내 정보")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("닫기") { onClose() }
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private var profileHeader: some View {
+        VStack(spacing: 10) {
+            ZStack {
+                Circle().fill(Color(white: 0.16)).frame(width: 72, height: 72)
+                Image(systemName: "person.fill")
+                    .font(.system(size: 32, weight: .semibold))
+                    .foregroundColor(Color(white: 0.8))
+            }
+            Text(store.nickname)
+                .font(.system(size: 20, weight: .bold))
+                .foregroundColor(.white)
+            Text("닉네임은 환경설정에서 변경할 수 있어요")
+                .font(.system(size: 12))
+                .foregroundColor(Color(white: 0.5))
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 8)
+    }
+
+    private var recordList: some View {
+        VStack(spacing: 10) {
+            HStack {
+                Text("난이도별 기록")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(Color(white: 0.5))
+                Spacer()
+            }
+            ForEach(Difficulty.allCases) { d in
+                HStack(spacing: 12) {
+                    Text(d.rawValue)
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundColor(.white)
+                    Spacer()
+                    VStack(alignment: .trailing, spacing: 2) {
+                        if let best = store.bestLocal(d) {
+                            Text("최고 \(best)초")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundColor(.white)
+                        } else {
+                            Text("기록 없음")
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundColor(Color(white: 0.45))
+                        }
+                        Text("클리어 \(store.countLocal(d))회")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundColor(Color(white: 0.5))
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+                .background(RoundedRectangle(cornerRadius: 12).fill(Color(white: 0.14)))
+            }
+        }
+    }
+}
+
+// MARK: - 환경설정
+
+/// 환경설정 시트 — 닉네임 변경 + 햅틱(진동) on/off.
+private struct SettingsView: View {
+    let onClose: () -> Void
+    @ObservedObject private var store = RankingStore.shared
+
+    @State private var nicknameDraft = ""
+    @State private var hapticsOn = Haptics.isEnabled
+
+    private let sheetBackground = Color(red: 0.10, green: 0.11, blue: 0.13)
+    private let accent = Color(red: 0.25, green: 0.55, blue: 0.95)
+
+    var body: some View {
+        NavigationStack {
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 20) {
+                    nicknameSection
+                    hapticsSection
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 20)
+                .padding(.bottom, 28)
+            }
+            .frame(maxWidth: .infinity)
+            .background(sheetBackground.ignoresSafeArea())
+            .navigationTitle("환경설정")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("닫기") { commit(); onClose() }
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+        .onAppear { nicknameDraft = store.nickname }
+    }
+
+    private var nicknameSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("닉네임")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(Color(white: 0.5))
+            TextField("", text: $nicknameDraft,
+                      prompt: Text("닉네임 입력").foregroundColor(Color(white: 0.4)))
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundColor(.white)
+                .autocorrectionDisabled()
+                .submitLabel(.done)
+                .onSubmit { commit() }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 14)
+                .background(RoundedRectangle(cornerRadius: 12).fill(Color(white: 0.16)))
+            Text("랭킹에 표시되는 이름이에요 (최대 16자)")
+                .font(.system(size: 11))
+                .foregroundColor(Color(white: 0.45))
+        }
+    }
+
+    private var hapticsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("게임")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(Color(white: 0.5))
+            Toggle(isOn: $hapticsOn) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("진동(햅틱)")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundColor(.white)
+                    Text("칸 열기·깃발·결과 시 진동")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(Color(white: 0.5))
+                }
+            }
+            .tint(accent)
+            .onChange(of: hapticsOn) { _, on in Haptics.isEnabled = on }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(RoundedRectangle(cornerRadius: 12).fill(Color(white: 0.14)))
+        }
+    }
+
+    /// 닉네임 변경 반영 (공백 제거 + 16자 제한, 비어 있으면 무시).
+    private func commit() {
+        let trimmed = nicknameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let capped = String(trimmed.prefix(16))
+        if capped != store.nickname { store.nickname = capped }
     }
 }
 

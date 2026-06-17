@@ -16,7 +16,7 @@ final class RaceViewModel: ObservableObject {
 
     let game = GameModel()
     private let service: MatchService
-    private var mode: RaceMode = .quick(.beginner)
+    private var mode: RaceMode = .quick(.beginner, .speed)
     private var cancellables = Set<AnyCancellable>()
 
     init(service: MatchService) {
@@ -109,7 +109,7 @@ final class RaceViewModel: ObservableObject {
 
     private func matchInfo(for mode: RaceMode) async throws -> MatchInfo {
         switch mode {
-        case .quick(let d), .bot(let d, _): return try await service.find(difficulty: d)
+        case .quick(let d, let rule), .bot(let d, let rule): return try await service.find(difficulty: d, rule: rule)
         case .host(let d, let rule):        return try await service.createRoom(difficulty: d, rule: rule)
         case .join(let code):               return try await service.joinRoom(code: code)
         }
@@ -119,7 +119,7 @@ final class RaceViewModel: ObservableObject {
         service.leave()
         // 참가(코드)는 방이 이미 소비됐으므로 매칭된 난이도로 자동 매칭 전환
         switch mode {
-        case .join: start(.quick(match?.difficulty ?? .intermediate))
+        case .join: start(.quick(match?.difficulty ?? .intermediate, match?.rule ?? .speed))
         default:    start(mode)
         }
     }
@@ -185,6 +185,7 @@ final class RaceViewModel: ObservableObject {
     private func finish(_ r: RaceResult) {
         result = r
         flow = .finished
+        RankingStore.shared.recordRace(r)   // 대전 전적(승/패/무) 누적
         switch r {
         case .win:  Haptics.notify(.success)
         case .lose: Haptics.notify(.error)

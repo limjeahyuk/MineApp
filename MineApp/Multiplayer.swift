@@ -55,7 +55,7 @@ struct SharedBoardState {
 
 /// 레이스 진입 방식 — 홈에서 고른 모드가 그대로 전달된다.
 enum RaceMode: Equatable {
-    case quick(Difficulty)             // 자동 대기열 매칭(아무나) — 스피드 고정
+    case quick(Difficulty, RaceRule)   // 자동 대기열 매칭(아무나) — 규칙 선택(스피드 / 지뢰 대결)
     case bot(Difficulty, RaceRule)     // 봇과 대전(오프라인) — 규칙 선택(스피드 / 지뢰 대결)
     case host(Difficulty, RaceRule)    // 방 만들기 → 코드 발급 (규칙 선택)
     case join(code: String)            // 코드로 참가 (규칙은 방에서 받음)
@@ -65,7 +65,7 @@ enum RaceMode: Equatable {
     /// 초기 화면 방향 결정용 난이도. 참가는 매칭 전이라 알 수 없어 nil.
     var difficulty: Difficulty? {
         switch self {
-        case .quick(let d), .bot(let d, _), .host(let d, _): return d
+        case .quick(let d, _), .bot(let d, _), .host(let d, _): return d
         case .join: return nil
         }
     }
@@ -108,8 +108,8 @@ protocol MatchService: AnyObject {
     var onRoomCode: ((String) -> Void)? { get set }
     /// 실시간 공유 보드(지뢰 대결)가 갱신될 때 호출되는 콜백. 양쪽이 같은 한 판을 본다.
     var onRemoteBoard: ((SharedBoardState) -> Void)? { get set }
-    /// 자동 대기열 매칭: 같은 난이도 상대를 찾으면 공유 MatchInfo 반환(스피드 규칙)
-    func find(difficulty: Difficulty) async throws -> MatchInfo
+    /// 자동 대기열 매칭: 같은 난이도·규칙 상대를 찾으면 공유 MatchInfo 반환
+    func find(difficulty: Difficulty, rule: RaceRule) async throws -> MatchInfo
     /// 방 만들기(호스트): 코드를 onRoomCode로 알리고, 상대가 입장하면 MatchInfo 반환
     func createRoom(difficulty: Difficulty, rule: RaceRule) async throws -> MatchInfo
     /// 코드로 참가(게스트): 매칭되면 호스트와 동일한 MatchInfo 반환
@@ -143,9 +143,9 @@ final class MockMatchService: MatchService {
         finishAt = max(3, opponentFinishSeconds)
     }
 
-    func find(difficulty: Difficulty) async throws -> MatchInfo {
+    func find(difficulty: Difficulty, rule: RaceRule) async throws -> MatchInfo {
         try await Task.sleep(nanoseconds: 1_500_000_000)   // 매칭 연출용 지연
-        return mockInfo(difficulty: difficulty, rule: .speed)
+        return mockInfo(difficulty: difficulty, rule: rule)
     }
 
     /// 오프라인 빌드 유지용 더미 — 코드를 즉시 발급하고 잠시 뒤 봇이 입장한 척한다.
@@ -246,15 +246,16 @@ final class BotMatchService: MatchService {
 
     // MARK: 매칭(봇은 즉시 성사)
 
-    func find(difficulty: Difficulty) async throws -> MatchInfo {
+    func find(difficulty: Difficulty, rule: RaceRule) async throws -> MatchInfo {
         try await Task.sleep(nanoseconds: 1_200_000_000)   // 매칭 연출용 지연
+        // 봇의 규칙은 생성 시 고정(self.rule)이라 인자 rule은 무시한다.
         let info = MatchInfo(
             seed: UInt64.random(in: UInt64.min...UInt64.max),
             difficulty: difficulty,
             safeR: difficulty.rows / 2,
             safeC: difficulty.cols / 2,
             opponentName: Self.names.randomElement()!,
-            rule: rule
+            rule: self.rule
         )
         self.info = info
         // 스피드 모드: 난이도가 높을수록 봇이 늦게 완료해 사람이 이길 여유를 준다.
@@ -264,10 +265,10 @@ final class BotMatchService: MatchService {
 
     // 봇전엔 방 코드/참가 개념이 없다(자동 매칭과 동일하게 처리).
     func createRoom(difficulty: Difficulty, rule: RaceRule) async throws -> MatchInfo {
-        try await find(difficulty: difficulty)
+        try await find(difficulty: difficulty, rule: rule)
     }
     func joinRoom(code: String) async throws -> MatchInfo {
-        try await find(difficulty: .intermediate)
+        try await find(difficulty: .intermediate, rule: rule)
     }
 
     func beginRace() {

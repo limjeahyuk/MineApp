@@ -28,6 +28,11 @@ final class RankingStore: ObservableObject {
     }
     @Published private(set) var localRecords: [ScoreEntry] = []
 
+    /// 대전 누적 전적 (승/패/무). UserDefaults에 보관.
+    @Published private(set) var raceWins: Int = 0
+    @Published private(set) var raceLosses: Int = 0
+    @Published private(set) var raceDraws: Int = 0
+
     let deviceId: String
     private let online = RankingService()
     private let defaults = UserDefaults.standard
@@ -36,6 +41,9 @@ final class RankingStore: ObservableObject {
         static let nickname = "ranking.nickname"
         static let deviceId = "ranking.deviceId"
         static let records  = "ranking.localRecords"
+        static let wins     = "ranking.raceWins"
+        static let losses   = "ranking.raceLosses"
+        static let draws    = "ranking.raceDraws"
     }
 
     private init() {
@@ -51,6 +59,30 @@ final class RankingStore: ObservableObject {
         if let data = defaults.data(forKey: Keys.records),
            let saved = try? JSONDecoder().decode([ScoreEntry].self, from: data) {
             localRecords = saved
+        }
+        raceWins   = defaults.integer(forKey: Keys.wins)
+        raceLosses = defaults.integer(forKey: Keys.losses)
+        raceDraws  = defaults.integer(forKey: Keys.draws)
+    }
+
+    // MARK: - 대전 전적
+
+    /// 총 대전 수(무승부 포함).
+    var raceTotal: Int { raceWins + raceLosses + raceDraws }
+
+    /// 승률(%) — 무승부는 분모에서 제외(승 / (승+패)). 전적 없으면 0.
+    var raceWinRate: Int {
+        let decided = raceWins + raceLosses
+        guard decided > 0 else { return 0 }
+        return Int((Double(raceWins) / Double(decided) * 100).rounded())
+    }
+
+    /// 대전 한 판 결과 기록 (승/패/무).
+    func recordRace(_ result: RaceResult) {
+        switch result {
+        case .win:  raceWins += 1;   defaults.set(raceWins, forKey: Keys.wins)
+        case .lose: raceLosses += 1; defaults.set(raceLosses, forKey: Keys.losses)
+        case .draw: raceDraws += 1;  defaults.set(raceDraws, forKey: Keys.draws)
         }
     }
 
@@ -93,6 +125,16 @@ final class RankingStore: ObservableObject {
     /// 온라인 상위 기록 조회(난이도별, 빠른 순). 오프라인/미구성이면 빈 배열.
     func fetchOnline(_ d: Difficulty, limit: Int = 50) async -> [ScoreEntry] {
         (try? await online.top(difficulty: d, limit: limit)) ?? []
+    }
+
+    /// 온라인 전체에서 내 최고 기록의 등수(1부터). 오프라인/미구성/기록 없음이면 nil.
+    /// 내 행이 아직 서버에 반영되기 전이어도 정확하도록, "나보다 빠른 다른 기기 수 + 1"로 계산한다.
+    func onlineRank(_ d: Difficulty) async -> Int? {
+        guard let myBest = bestLocal(d) else { return nil }
+        let list = await fetchOnline(d, limit: 300)
+        guard !list.isEmpty else { return nil }
+        let faster = list.filter { $0.deviceId != deviceId && $0.timeSec < myBest }.count
+        return faster + 1
     }
 
     // MARK: - 내부

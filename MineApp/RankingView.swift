@@ -23,6 +23,7 @@ struct RankingView: View {
                 difficultyPicker
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 16) {
+                        raceStatsCard
                         myRecordCard
                         onlineSection
                     }
@@ -105,6 +106,57 @@ struct RankingView: View {
             }
         }
         .padding(.horizontal, 16)
+    }
+
+    // MARK: 대전 전적(전역)
+
+    private var raceStatsCard: some View {
+        VStack(spacing: 12) {
+            HStack {
+                Text("⚔️ 대전 전적")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundColor(Color(white: 0.85))
+                Spacer()
+                Text("\(store.raceTotal)전")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(Color(white: 0.5))
+            }
+            HStack(spacing: 0) {
+                statItem(value: "\(store.raceWins)", label: "승",
+                         color: Color(red: 0.30, green: 0.78, blue: 0.45))
+                divider
+                statItem(value: "\(store.raceLosses)", label: "패",
+                         color: Color(red: 0.92, green: 0.40, blue: 0.38))
+                if store.raceDraws > 0 {
+                    divider
+                    statItem(value: "\(store.raceDraws)", label: "무",
+                             color: Color(white: 0.6))
+                }
+                divider
+                statItem(value: "\(store.raceWinRate)%", label: "승률", color: gold)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity)
+        .background(RoundedRectangle(cornerRadius: 16)
+            .fill(cardBackground)
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(gold.opacity(0.25), lineWidth: 1)))
+    }
+
+    private func statItem(value: String, label: String, color: Color) -> some View {
+        VStack(spacing: 3) {
+            Text(value)
+                .font(.system(size: 22, weight: .heavy, design: .rounded))
+                .foregroundColor(color)
+            Text(label)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundColor(Color(white: 0.5))
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var divider: some View {
+        Rectangle().fill(Color(white: 0.22)).frame(width: 1, height: 30)
     }
 
     // MARK: 내 기록(로컬)

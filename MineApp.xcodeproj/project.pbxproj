@@ -10,6 +10,7 @@
 		FB0000000000000000000003 /* FirebaseCore in Frameworks */ = {isa = PBXBuildFile; productRef = FB0000000000000000000001 /* FirebaseCore */; };
 		FB0000000000000000000004 /* FirebaseFirestore in Frameworks */ = {isa = PBXBuildFile; productRef = FB0000000000000000000002 /* FirebaseFirestore */; };
 		FB0000000000000000000006 /* FirebaseDatabase in Frameworks */ = {isa = PBXBuildFile; productRef = FB0000000000000000000005 /* FirebaseDatabase */; };
+		FB0000000000000000000008 /* FirebaseAuth in Frameworks */ = {isa = PBXBuildFile; productRef = FB0000000000000000000007 /* FirebaseAuth */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -28,6 +29,7 @@
 				FB0000000000000000000003 /* FirebaseCore in Frameworks */,
 				FB0000000000000000000004 /* FirebaseFirestore in Frameworks */,
 				FB0000000000000000000006 /* FirebaseDatabase in Frameworks */,
+				FB0000000000000000000008 /* FirebaseAuth in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -73,6 +75,7 @@
 				FB0000000000000000000001 /* FirebaseCore */,
 				FB0000000000000000000002 /* FirebaseFirestore */,
 				FB0000000000000000000005 /* FirebaseDatabase */,
+				FB0000000000000000000007 /* FirebaseAuth */,
 			);
 			productName = MineApp;
 			productReference = AA0000000000000000000004 /* MineApp.app */;
@@ -266,7 +269,6 @@
 				DEVELOPMENT_TEAM = 8WW9CMZ6D2;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -300,7 +302,6 @@
 				DEVELOPMENT_TEAM = 8WW9CMZ6D2;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -371,6 +372,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = A625E7002FE0E50100A31E3B /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
 			productName = FirebaseDatabase;
+		};
+		FB0000000000000000000007 /* FirebaseAuth */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A625E7002FE0E50100A31E3B /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseAuth;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

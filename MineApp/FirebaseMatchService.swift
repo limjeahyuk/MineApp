@@ -13,6 +13,11 @@ import FirebaseFirestore
 import FirebaseDatabase
 #endif
 
+// 익명 인증: 보안 규칙(auth != null)을 만족시키기 위해 매칭 전에 로그인 상태를 보장한다.
+#if canImport(FirebaseAuth)
+import FirebaseAuth
+#endif
+
 /// Firestore 기반 실시간 매치메이킹 + 레이스 동기화.
 /// `matches` 컬렉션의 대기열에서 같은 난이도 상대를 찾아 매칭하고,
 /// 매치 문서의 players 맵으로 진행률/결과를 주고받는다.
@@ -28,6 +33,8 @@ final class FirebaseMatchService: MatchService {
     private let myName = FirebaseMatchService.randomName()
     private var matchRef: DocumentReference?
     private var opponentId: String?
+    // 상대가 끝났는지(이김/짐/나감) 추적. leave() 때 "내가 마지막"인지 판단해 문서를 삭제할지 결정한다.
+    private var opponentDone = false
     private var listener: ListenerRegistration?
 
     #if canImport(FirebaseDatabase)
@@ -36,10 +43,23 @@ final class FirebaseMatchService: MatchService {
     private var boardHandle: DatabaseHandle?
     #endif
 
+    // MARK: - 인증
+
+    /// 보안 규칙이 auth != null 을 요구하므로, 모든 읽기/쓰기 전에 익명 로그인을 보장한다.
+    /// 앱 시작 시 미리 로그인하지만(AppDelegate), 네트워크가 느려 아직이면 여기서 기다린다.
+    private func ensureSignedIn() async throws {
+        #if canImport(FirebaseAuth)
+        if Auth.auth().currentUser == nil {
+            _ = try await Auth.auth().signInAnonymously()
+        }
+        #endif
+    }
+
     // MARK: - 매칭
 
-    func find(difficulty: Difficulty) async throws -> MatchInfo {
-        // 1) 같은 난이도의 대기 매치 검색 → 트랜잭션으로 점유 시도
+    func find(difficulty: Difficulty, rule: RaceRule) async throws -> MatchInfo {
+        try await ensureSignedIn()
+        // 1) 같은 난이도의 대기 매치 검색 → 점유 시도 (규칙이 같은 방만 점유)
         let waiting = try await db.collection("matches")
             .whereField("status", isEqualTo: "waiting")
             .whereField("difficulty", isEqualTo: difficulty.rawValue)
@@ -47,19 +67,21 @@ final class FirebaseMatchService: MatchService {
             .getDocuments()
 
         for doc in waiting.documents {
-            if let info = try await claim(doc) {
+            if let info = try await claim(doc, desiredRule: rule) {
                 return info
             }
         }
 
-        // 2) 점유할 매치가 없으면 새로 만들고 상대 입장을 기다린다 (자동 매칭은 스피드 규칙)
-        return try await hostAndWait(difficulty: difficulty, roomCode: nil, rule: .speed)
+        // 2) 점유할 매치가 없으면 내 규칙으로 새 방을 만들고 상대 입장을 기다린다.
+        //    (스피드/지뢰 대결은 서로 다른 게임이라 같은 규칙끼리만 자동 매칭된다)
+        return try await hostAndWait(difficulty: difficulty, roomCode: nil, rule: rule)
     }
 
     // MARK: - 방 코드(친구 초대)
 
     /// 방을 만들고 코드를 발급(onRoomCode)한 뒤, 코드로 들어온 상대를 기다린다.
     func createRoom(difficulty: Difficulty, rule: RaceRule) async throws -> MatchInfo {
+        try await ensureSignedIn()
         // 코드는 네트워크 왕복 전에 즉시 발급해 화면에 띄운다.
         // (예전엔 사전 중복검사 쿼리를 먼저 돌렸는데, 명명된 DB에서 그 읽기가 느리거나 멈추면
         //  코드가 아예 안 떠서 "상대 대기"만 도는 문제가 있었다. 사전 검사를 없앤다.)
@@ -72,6 +94,7 @@ final class FirebaseMatchService: MatchService {
 
     /// 코드로 대기 중인 방을 찾아 점유한다.
     func joinRoom(code: String) async throws -> MatchInfo {
+        try await ensureSignedIn()
         let normalized = RoomCode.normalize(code)
         // roomCode 단일 필드로만 조회한다(복합 쿼리는 명명된 DB에서 종종 0건을 돌려줘 방을 못 찾았다).
         // status="waiting" 여부는 claim()이 어차피 검사하므로 거기에 맡긴다.
@@ -82,7 +105,6 @@ final class FirebaseMatchService: MatchService {
                 .whereField("roomCode", isEqualTo: normalized)
                 .limit(to: 8)
                 .getDocuments()
-            NSLog("DBG: joinRoom 시도 \(attempt + 1) — 방 수=\(found.documents.count)")
             if !found.documents.isEmpty { sawRoom = true }
             for doc in found.documents {
                 if let info = try await claim(doc) { return info }
@@ -96,9 +118,12 @@ final class FirebaseMatchService: MatchService {
     /// 대기 매치를 점유한다. 다른 사람이 먼저 잡았으면 nil.
     /// 명명된 DB에서 단일 `getDocument`/`runTransaction`이 오작동(문서를 못 읽음)하므로,
     /// **쿼리가 이미 가져온 스냅샷 데이터**를 그대로 쓰고 쓰기(updateData, 정상)로만 점유한다.
-    private func claim(_ doc: QueryDocumentSnapshot) async throws -> MatchInfo? {
+    /// `desiredRule`이 주어지면(자동 매칭) 규칙이 다른 방은 건너뛴다. 코드 참가는 nil이라 규칙 무관.
+    private func claim(_ doc: QueryDocumentSnapshot, desiredRule: RaceRule? = nil) async throws -> MatchInfo? {
         let status = doc.get("status") as? String
+        let rule = RaceRule(rawValue: doc.get("rule") as? String ?? "speed") ?? .speed
         guard status == "waiting",
+              desiredRule == nil || desiredRule == rule,
               let hostId = doc.get("hostId") as? String, hostId != myId,
               let seedNum = doc.get("seed") as? NSNumber,
               let diffRaw = doc.get("difficulty") as? String,
@@ -109,19 +134,16 @@ final class FirebaseMatchService: MatchService {
 
         // self.db 기준으로 레퍼런스를 재구성(쓰기는 명명된 DB에서 정상 동작)
         let ref = db.collection("matches").document(doc.documentID)
-        NSLog("DBG: claim updateData 시작 (active)")
         try await ref.updateData([
             "status": "active",
             "guestId": myId,
             "players.\(myId)": ["name": myName, "progress": 0, "phase": "playing", "elapsed": 0, "score": 0]
         ])
-        NSLog("DBG: claim updateData 완료")
 
         matchRef = ref
         opponentId = hostId
         let players = doc.get("players") as? [String: Any]
         let hostName = (players?[hostId] as? [String: Any])?["name"] as? String ?? "상대"
-        let rule = RaceRule(rawValue: doc.get("rule") as? String ?? "speed") ?? .speed
         return MatchInfo(seed: UInt64(bitPattern: seedNum.int64Value),
                          difficulty: difficulty, safeR: safeR, safeC: safeC,
                          opponentName: hostName, rule: rule)
@@ -195,6 +217,7 @@ final class FirebaseMatchService: MatchService {
                     elapsed: (opp["elapsed"] as? NSNumber)?.intValue ?? 0,
                     score: (opp["score"] as? NSNumber)?.intValue ?? 0
                 )
+                if status.phase != .playing { self.opponentDone = true }
                 self.onOpponent?(status)
             }
 
@@ -304,15 +327,30 @@ final class FirebaseMatchService: MatchService {
 
     func leave() {
         listener?.remove(); listener = nil
+        let ref = matchRef
+        // 나 말고 아무도 안 남았으면(상대 없는 대기방이거나 상대도 이미 끝/나감) 문서·보드를 통째로 삭제한다.
+        // 상대가 아직 플레이 중이면 삭제 대신 "나감" 표시만 해서 상대 화면에 알리고,
+        // 정리는 마지막에 나가는 쪽이 하도록 둔다(상대가 내 "나감"을 보면 opponentDone=true가 됨).
+        let isLast = (opponentId == nil) || opponentDone
+
         #if canImport(FirebaseDatabase)
         if let node = boardRef, let h = boardHandle { node.removeObserver(withHandle: h) }
+        if isLast, let id = ref?.documentID {
+            Database.database().reference().child("boards").child(id).removeValue()
+        }
         boardHandle = nil; boardRef = nil
         #endif
-        if let ref = matchRef {
-            ref.updateData(["players.\(myId).phase": "left"])
+
+        if let ref {
+            if isLast {
+                ref.delete()
+            } else {
+                ref.updateData(["players.\(myId).phase": "left"])
+            }
         }
         matchRef = nil
         opponentId = nil
+        opponentDone = false
     }
 
     private static func randomName() -> String {

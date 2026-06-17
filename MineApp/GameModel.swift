@@ -134,9 +134,27 @@ final class GameModel: ObservableObject {
     /// 솔로 스피드 클리어 시 호출 — 랭킹 기록용 (난이도, 클리어 시간 초). 레이스에서는 호출되지 않는다.
     var onSoloWin: ((Difficulty, Int) -> Void)?
 
+    /// 솔로 스피드 클리어 결과(클리어 팝업 트리거용). 새 판을 시작하면 nil로 초기화된다.
+    /// 기록되는 클리어(이어하기 안 한 솔로)에서만 채워진다 — 레이스/이어한 판에서는 nil.
+    @Published var soloWinResult: SoloWinResult?
+
+    struct SoloWinResult: Equatable {
+        let difficulty: Difficulty
+        let timeSec: Int
+        let isBest: Bool       // 이번 클리어가 내 개인 신기록인지
+    }
+
     // 한 동작에서 새로 열린 칸을 모아 한 번에 내보내기 위한 버퍼
     private var pendingSafe: [Int] = []
     private var pendingExploded: [Int] = []
+
+    // 이어하기(솔로 스피드 전용): 죽었을 때 되돌리기 위한 기록
+    private var gameOverRevealed: [Int] = []   // 게임오버가 자동으로 드러낸 지뢰들 (이어하면 다시 가린다)
+    private var reviveExploded: [Int] = []     // 내가 밟아 터뜨린 지뢰 (이어하면 깃발로 표시)
+    private var didContinue = false            // 이어하기를 쓴 판인지 — 쓰면 기록/랭킹에 남기지 않는다
+
+    /// 패배 후 이어하기 가능 여부 (솔로 스피드에서 지뢰를 밟아 죽었을 때만)
+    var canContinue: Bool { state == .lost && !reviveExploded.isEmpty }
 
     /// 남은 지뢰 수 = 전체 지뢰 - 꽂은 깃발
     var minesRemaining: Int {
@@ -208,7 +226,41 @@ final class GameModel: ObservableObject {
         self.seed = seed
         buildEmptyGrid()        // 지뢰·오픈 없음 — 첫 클릭 때 배치
         minesPlaced = false
+        resetReviveState()
+        soloWinResult = nil     // 새 판이므로 이전 클리어 결과(팝업)는 지운다
         state = .ready
+    }
+
+    /// 이어하기 관련 기록 초기화 (새 판 시작 시)
+    private func resetReviveState() {
+        gameOverRevealed.removeAll(keepingCapacity: true)
+        reviveExploded.removeAll(keepingCapacity: true)
+        didContinue = false
+    }
+
+    /// 이어하기: 밟은 지뢰는 깃발로 표시하고, 게임오버로 드러난 다른 지뢰는 다시 가린 뒤
+    /// 그대로 이어서 진행한다. (이어한 판은 최고기록·랭킹에 남기지 않는다)
+    func continueGame() {
+        guard state == .lost, !reviveExploded.isEmpty else { return }
+        // 게임오버가 자동으로 드러낸 지뢰들을 다시 가린다
+        for idx in gameOverRevealed {
+            let r = idx / cols, c = idx % cols
+            guard inBounds(r, c) else { continue }
+            grid[r][c].isRevealed = false
+        }
+        // 내가 밟은 지뢰는 깃발로 표시해 다시 밟지 않게 한다
+        for idx in reviveExploded {
+            let r = idx / cols, c = idx % cols
+            guard inBounds(r, c) else { continue }
+            grid[r][c].isRevealed = false
+            grid[r][c].exploded = false
+            grid[r][c].isFlagged = true
+        }
+        gameOverRevealed.removeAll(keepingCapacity: true)
+        reviveExploded.removeAll(keepingCapacity: true)
+        didContinue = true
+        state = .playing
+        startTimer()
     }
 
     /// 멀티 레이스 시작: 공유 시드 + 지정 안전 칸으로 양쪽 동일 보드. 즉시 시작(동시 출발).
@@ -221,6 +273,7 @@ final class GameModel: ObservableObject {
         self.shared = shared
         self.seed = seed
         buildSeededBoard(seed: seed, safeR: safeR, safeC: safeC)
+        resetReviveState()
         // 지뢰 대결(공유): 시작 안전 영역의 열림도 양쪽이 같은 시드라 동일하다.
         minesPlaced = true
         state = .playing
@@ -303,6 +356,7 @@ final class GameModel: ObservableObject {
                 pendingExploded.append(r * cols + c)
                 checkClaimEnd()
             } else if rule == .speed {
+                reviveExploded.append(r * cols + c)   // 이어하기용: 밟은 지뢰 기록
                 gameOver()
             } else {
                 // 오프라인 지뢰 대결: 죽지 않고 계속(보드 완료는 checkWin이 판단)
@@ -427,6 +481,7 @@ final class GameModel: ObservableObject {
                     continue
                 }
                 if rule == .speed {
+                    reviveExploded.append(nr * cols + nc)   // 이어하기용: 밟은 지뢰 기록
                     gameOver()
                     return
                 }
@@ -441,9 +496,12 @@ final class GameModel: ObservableObject {
     private func gameOver() {
         state = .lost
         stopTimer()
+        // 이어하기를 위해, 게임오버가 새로 드러낸 지뢰만 기록해 둔다(이어하면 다시 가린다).
+        gameOverRevealed.removeAll(keepingCapacity: true)
         for r in 0..<rows {
-            for c in 0..<cols where grid[r][c].isMine {
+            for c in 0..<cols where grid[r][c].isMine && !grid[r][c].isRevealed {
                 grid[r][c].isRevealed = true
+                gameOverRevealed.append(r * cols + c)
             }
         }
     }
@@ -461,8 +519,11 @@ final class GameModel: ObservableObject {
         state = .won
         stopTimer()
         guard rule == .speed else { return }
-        recordWin()
-        if isSolo { onSoloWin?(difficulty, elapsed) }   // 솔로 클리어만 랭킹에 기록
+        // 이어하기를 쓴 판은 기록·랭킹에 남기지 않는다(공정성).
+        if !didContinue {
+            recordWin()
+            if isSolo { onSoloWin?(difficulty, elapsed) }   // 솔로 클리어만 랭킹에 기록
+        }
         for r in 0..<rows {
             for c in 0..<cols where grid[r][c].isMine {
                 grid[r][c].isFlagged = true
