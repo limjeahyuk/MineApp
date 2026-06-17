@@ -28,7 +28,7 @@ enum Difficulty: String, CaseIterable, Identifiable {
         case .beginner: return 9
         case .intermediate: return 16
         case .expert: return 30      // 세로로 긴 형태 (폰 화면에 맞춤)
-        case .ultimate: return 18    // 가로로 긴 초대형 (가로 화면용)
+        case .ultimate: return 40    // 세로로 긴 초대형 (세로 화면용)
         }
     }
 
@@ -37,7 +37,7 @@ enum Difficulty: String, CaseIterable, Identifiable {
         case .beginner: return 9
         case .intermediate: return 16
         case .expert: return 16
-        case .ultimate: return 40
+        case .ultimate: return 20
         }
     }
 
@@ -46,11 +46,11 @@ enum Difficulty: String, CaseIterable, Identifiable {
         case .beginner: return 10
         case .intermediate: return 40
         case .expert: return 99
-        case .ultimate: return 180
+        case .ultimate: return 190
         }
     }
 
-    /// 가로 화면이 어울리는 난이도(가로로 긴 판)
+    /// 초대형 판이라 세로를 기본으로 하되 가로 회전도 허용하는 난이도
     var prefersLandscape: Bool { self == .ultimate }
 
     /// 판 코드의 접두 글자 (대전 코드 인코딩용)
@@ -292,6 +292,7 @@ final class GameModel: ObservableObject {
         resetReviveState()
         // 지뢰 대결(공유): 시작 안전 영역의 열림도 양쪽이 같은 시드라 동일하다.
         minesPlaced = true
+        autoFlagTickets = Self.initialTickets(for: difficulty)   // 대전·협동도 솔로처럼 자동깃발 지급
         state = .playing
         startTimer()
     }
@@ -493,14 +494,17 @@ final class GameModel: ObservableObject {
         }
     }
 
-    /// 자동깃발: 펼쳐진 숫자 칸을 골라 그 주변의 '진짜 지뢰'에 자동으로 깃발을 꽂는다(솔로 전용).
+    /// 자동깃발: 펼쳐진 숫자 칸을 골라 그 주변의 '진짜 지뢰'에 자동으로 깃발을 꽂는다.
+    /// 솔로뿐 아니라 대전·협동(공유 보드)에서도 쓸 수 있다.
     /// - 대상은 이미 열린 숫자 칸(adjacent > 0)이어야 한다. (닫힌 칸·빈 칸·지뢰 칸엔 못 쓴다)
     /// - 주변의 '닫혀 있고 깃발도 없는 지뢰' 칸에만 깃발을 세운다. 이미 깃발/열린 칸은 건드리지 않는다.
+    ///   (공유 보드에선 상대가 차지한 칸도 isFlagged라 자동 제외된다)
+    /// - 공유 보드: 세운 깃발을 내 색(flagOwner)으로 표시하고 상대/봇에게 동기화한다.
+    ///   지뢰 대결에선 곧 '차지'가 되므로 마지막 지뢰까지 차지되면 보드 종료를 검사한다.
     /// - 새로 깃발을 하나라도 세웠으면 티켓 1 차감 후 true. 세울 게 없으면 소비하지 않고 false.
     /// - 티켓을 써도 최고기록·랭킹에는 정상 기록된다(기본 제공 보조 도구라 허용).
     @discardableResult
     func useAutoFlag(_ r: Int, _ c: Int) -> Bool {
-        guard isSolo, !shared else { return false }                 // 솔로 전용
         guard state == .playing else { return false }               // 숫자 칸이 있으려면 이미 진행 중
         guard autoFlagTickets > 0 else { return false }
         guard inBounds(r, c) else { return false }
@@ -524,7 +528,13 @@ final class GameModel: ObservableObject {
 
         for (nr, nc) in toFlag {
             grid[nr][nc].isFlagged = true
+            if shared {
+                grid[nr][nc].flagOwner = .me                 // 공유 보드: 내 색으로 차지/표시
+                onPushFlag?(nr * cols + nc, true)            // 상대(또는 봇)에게 동기화
+            }
         }
+        // 지뢰 대결: 자동깃발로 마지막 지뢰까지 차지되면 보드가 끝난다.
+        if shared && rule == .score { checkClaimEnd() }
         return true
     }
 

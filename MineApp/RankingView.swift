@@ -6,8 +6,8 @@ struct RankingView: View {
 
     @ObservedObject private var store = RankingStore.shared
     @State private var difficulty: Difficulty = .beginner
-    @State private var online: [ScoreEntry] = []
-    @State private var loading = false
+    @State private var onlineByDiff: [Difficulty: [ScoreEntry]] = [:]
+    @State private var loadingDiff: Set<Difficulty> = []
     @State private var editingName = false
     @State private var draftName = ""
 
@@ -21,19 +21,28 @@ struct RankingView: View {
             VStack(spacing: 16) {
                 header
                 difficultyPicker
-                ScrollView(showsIndicators: false) {
-                    VStack(spacing: 16) {
-                        raceStatsCard
-                        myRecordCard
-                        onlineSection
-                    }
+                raceStatsCard                 // 전역 전적 — 난이도와 무관하므로 상단 고정
                     .padding(.horizontal, 18)
-                    .padding(.bottom, 24)
+                // 난이도별 기록 — 좌우로 슬라이드해서 넘긴다(난이도 선택과 동기화).
+                TabView(selection: $difficulty) {
+                    ForEach(Difficulty.allCases) { d in
+                        ScrollView(showsIndicators: false) {
+                            VStack(spacing: 16) {
+                                myRecordCard(d)
+                                onlineSection(d)
+                            }
+                            .padding(.horizontal, 18)
+                            .padding(.top, 4)
+                            .padding(.bottom, 24)
+                        }
+                        .tag(d)
+                    }
                 }
+                .tabViewStyle(.page(indexDisplayMode: .never))
             }
             .padding(.top, 14)
         }
-        .task(id: difficulty) { await loadOnline() }
+        .task { await preloadAll() }
         .alert("닉네임 변경", isPresented: $editingName) {
             TextField("닉네임", text: $draftName)
             Button("저장") {
@@ -91,7 +100,7 @@ struct RankingView: View {
             ForEach(Difficulty.allCases) { d in
                 Button {
                     Haptics.tap()
-                    difficulty = d
+                    withAnimation(.easeInOut(duration: 0.2)) { difficulty = d }
                 } label: {
                     Text(d.rawValue)
                         .font(.system(size: 14, weight: .bold))
@@ -160,13 +169,13 @@ struct RankingView: View {
 
     // MARK: 내 기록(로컬)
 
-    private var myRecordCard: some View {
+    private func myRecordCard(_ d: Difficulty) -> some View {
         HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("내 최고 기록")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundColor(Theme.textSecondary)
-                if let best = store.bestLocal(difficulty) {
+                if let best = store.bestLocal(d) {
                     Text(timeLabel(best))
                         .font(.system(size: 30, weight: .heavy, design: .rounded))
                         .foregroundColor(Theme.text)
@@ -181,7 +190,7 @@ struct RankingView: View {
                 Text("클리어 횟수")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundColor(Theme.textSecondary)
-                Text("\(store.countLocal(difficulty))회")
+                Text("\(store.countLocal(d))회")
                     .font(.system(size: 22, weight: .bold))
                     .foregroundColor(Theme.text)
             }
@@ -190,33 +199,35 @@ struct RankingView: View {
         .frame(maxWidth: .infinity)
         .background(RoundedRectangle(cornerRadius: 16)
             .fill(cardBackground)
-            .overlay(RoundedRectangle(cornerRadius: 16).stroke(accent(difficulty).opacity(0.35), lineWidth: 1)))
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(accent(d).opacity(0.35), lineWidth: 1)))
     }
 
     // MARK: 온라인 랭킹
 
-    private var onlineSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
+    private func onlineSection(_ d: Difficulty) -> some View {
+        let list = onlineByDiff[d] ?? []
+        let isLoading = loadingDiff.contains(d)
+        return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("전체 랭킹")
                     .font(.system(size: 15, weight: .bold))
                     .foregroundColor(Theme.text)
                 Spacer()
                 Button {
-                    Task { await loadOnline() }
+                    Task { await loadOnline(d) }
                 } label: {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: 13, weight: .bold))
                         .foregroundColor(Theme.textSecondary)
                 }
                 .buttonStyle(.plain)
-                .disabled(loading)
+                .disabled(isLoading)
             }
 
-            if loading {
+            if isLoading && list.isEmpty {
                 HStack { Spacer(); ProgressView().tint(Theme.textSecondary); Spacer() }
                     .padding(.vertical, 24)
-            } else if online.isEmpty {
+            } else if list.isEmpty {
                 Text("아직 등록된 기록이 없어요.\n클리어하면 자동으로 등록됩니다.")
                     .font(.system(size: 13))
                     .foregroundColor(Theme.textTertiary)
@@ -225,7 +236,7 @@ struct RankingView: View {
                     .padding(.vertical, 24)
             } else {
                 VStack(spacing: 6) {
-                    ForEach(Array(online.enumerated()), id: \.element.id) { idx, entry in
+                    ForEach(Array(list.enumerated()), id: \.element.id) { idx, entry in
                         rankRow(rank: idx + 1, entry: entry)
                     }
                 }
@@ -264,10 +275,19 @@ struct RankingView: View {
 
     // MARK: 헬퍼
 
-    private func loadOnline() async {
-        loading = true
-        online = await store.fetchOnline(difficulty)
-        loading = false
+    /// 처음 열릴 때 모든 난이도를 미리 불러와 스와이프가 끊기지 않게 한다(현재 난이도 우선).
+    private func preloadAll() async {
+        await loadOnline(difficulty)
+        for d in Difficulty.allCases where d != difficulty {
+            await loadOnline(d)
+        }
+    }
+
+    private func loadOnline(_ d: Difficulty) async {
+        loadingDiff.insert(d)
+        let result = await store.fetchOnline(d)
+        onlineByDiff[d] = result
+        loadingDiff.remove(d)
     }
 
     /// 1·2·3위는 메달, 그 외는 "#N".

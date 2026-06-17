@@ -1,0 +1,163 @@
+import SwiftUI
+
+/// 보물찾기(솔로) 화면. 보드 렌더링은 공용 `TreasureBoardView`가 담당하고,
+/// 여기선 상단/하단 바·힌트·승리 오버레이 등 솔로 크롬만 둔다.
+struct TreasureView: View {
+    let onClose: () -> Void
+
+    @StateObject private var game = TreasureModel(size: 51)
+    @State private var flagMode = true     // 보물찾기는 깃발 위주 플레이라 기본 ON
+
+    private let gold = Color(red: 0.95, green: 0.78, blue: 0.30)
+
+    var body: some View {
+        ZStack {
+            Theme.bg.ignoresSafeArea()
+            VStack(spacing: 10) {
+                topBar
+                hint
+                TreasureBoardView(game: game, flagMode: flagMode)
+                bottomBar
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+
+            if game.won { winOverlay }
+        }
+    }
+
+    // MARK: 상단 바
+
+    private var topBar: some View {
+        HStack {
+            Button(action: onClose) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundColor(Theme.textSecondary)
+                    .frame(width: 36, height: 36)
+                    .background(Circle().fill(Theme.fill))
+            }
+            .buttonStyle(.plain)
+            Spacer()
+            VStack(spacing: 1) {
+                Text("💎 보물찾기")
+                    .font(.system(size: 17, weight: .heavy, design: .rounded))
+                    .foregroundColor(Theme.text)
+                Text("프로토타입")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(Theme.textTertiary)
+            }
+            Spacer()
+            Text(timeLabel(game.elapsed))
+                .font(.system(size: 15, weight: .bold, design: .monospaced))
+                .foregroundColor(Theme.textSecondary)
+                .frame(width: 56, alignment: .trailing)
+        }
+    }
+
+    private var hint: some View {
+        Text(flagMode
+             ? "🚩 깃발 모드 · 탭=깃발 · 길게=열기 · 숫자 탭=주변 열기"
+             : "탭=열기 · 길게=깃발 · 숫자 탭=주변 열기 · 가운데 💎까지")
+            .font(.system(size: 11, weight: .medium))
+            .foregroundColor(Theme.textTertiary)
+            .multilineTextAlignment(.center)
+    }
+
+    // MARK: 하단 바
+
+    private var bottomBar: some View {
+        HStack(spacing: 10) {
+            stat(icon: "💥", label: "지뢰 밟음", value: "\(game.minesHit)")
+            stat(icon: "🚩", label: "깃발", value: "\(game.flagCount)")
+            Spacer()
+            Button {
+                Haptics.tap()
+                flagMode.toggle()
+            } label: {
+                Image(systemName: "flag.fill")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundColor(flagMode ? .white : Theme.textSecondary)
+                    .frame(width: 46, height: 40)
+                    .background(RoundedRectangle(cornerRadius: 11)
+                        .fill(flagMode ? Color(red: 0.90, green: 0.30, blue: 0.24) : Theme.fill))
+            }
+            .buttonStyle(.plain)
+            Button {
+                Haptics.tap()
+                game.newGame()
+            } label: {
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundColor(Theme.textSecondary)
+                    .frame(width: 46, height: 40)
+                    .background(RoundedRectangle(cornerRadius: 11).fill(Theme.fill))
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func stat(icon: String, label: String, value: String) -> some View {
+        HStack(spacing: 6) {
+            Text(icon).font(.system(size: 14))
+            VStack(alignment: .leading, spacing: 0) {
+                Text(value)
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundColor(Theme.text)
+                Text(label)
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundColor(Theme.textTertiary)
+            }
+        }
+    }
+
+    // MARK: 승리 오버레이
+
+    private var winOverlay: some View {
+        ZStack {
+            Color.black.opacity(0.6).ignoresSafeArea()
+            VStack(spacing: 14) {
+                Text("🏆").font(.system(size: 54))
+                Text("보물 발견!")
+                    .font(.system(size: 22, weight: .heavy, design: .rounded))
+                    .foregroundColor(.white)
+                Text("\(timeLabel(game.elapsed)) · 지뢰 \(game.minesHit)번 밟음")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundColor(Color(white: 0.7))
+                HStack(spacing: 10) {
+                    Button {
+                        Haptics.tap(); game.newGame()
+                    } label: {
+                        Text("다시")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundColor(.black)
+                            .frame(width: 110, height: 48)
+                            .background(RoundedRectangle(cornerRadius: 12).fill(gold))
+                    }
+                    .buttonStyle(.plain)
+                    Button(action: onClose) {
+                        Text("닫기")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundColor(.white)
+                            .frame(width: 110, height: 48)
+                            .background(RoundedRectangle(cornerRadius: 12).fill(Color(white: 0.22)))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.top, 4)
+            }
+            .padding(28)
+            .background(RoundedRectangle(cornerRadius: 22).fill(Theme.surface))
+        }
+    }
+
+    // MARK: 헬퍼
+
+    private func timeLabel(_ sec: Int) -> String {
+        sec < 60 ? "\(sec)초" : String(format: "%d:%02d", sec / 60, sec % 60)
+    }
+}
+
+#Preview {
+    TreasureView(onClose: {})
+}

@@ -23,6 +23,7 @@ struct ContentView: View {
     @State private var showCodeSheet = false // 판 코드(시드) 시트
     @State private var pendingResume: SoloSnapshot? = nil  // 이어하기 제안 대기(앱 종료 후 복원)
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.verticalSizeClass) private var verticalSizeClass   // 가로면 .compact
 
     /// 같은 판 재시작 — 재시작 시 깃발 모드는 항상 꺼진 상태로 시작한다.
     private func restartGame() {
@@ -100,8 +101,8 @@ struct ContentView: View {
                 }
             }
             .onChange(of: game.difficulty) { _, newDiff in
-                // 코드 불러오기로 난이도가 바뀌면 방향도 맞춘다 (최고급=가로).
-                setAppOrientation(newDiff.prefersLandscape ? .landscapeRight : .portrait)
+                // 코드 불러오기로 난이도가 바뀌면 방향도 맞춘다 (최고급=세로 기본 + 가로 허용).
+                setAppOrientation(newDiff.prefersLandscape ? bigBoardOrientations : .portrait)
             }
             .onChange(of: scenePhase) { _, phase in
                 // 백그라운드로 갈 때 진행 중 솔로 판을 저장 → 앱을 완전히 꺼도 복원 가능.
@@ -126,10 +127,11 @@ struct ContentView: View {
             }
     }
 
-    // MARK: 레이아웃 분기 (최고급=가로 → 얇은 헤더바 + 꽉 찬 판)
+    // MARK: 레이아웃 분기 (실제 화면이 가로일 때 → 얇은 헤더바 + 꽉 찬 판)
 
-    /// 최고급은 가로 화면이라 세로 공간이 귀하다. 컨트롤을 한 줄로 합치고 판을 키운다.
-    private var isCompactLayout: Bool { game.difficulty.prefersLandscape }
+    /// 화면이 실제로 가로(세로 공간이 좁은 compact)일 때만 컨트롤을 한 줄로 합치고 판을 키운다.
+    /// 최고급을 세로로 둘 때는 일반(세로) 레이아웃을 쓴다.
+    private var isCompactLayout: Bool { verticalSizeClass == .compact }
 
     @ViewBuilder
     private var content: some View {
@@ -596,7 +598,7 @@ struct ContentView: View {
         guard let snap = pendingResume else { return }
         flagMode = false
         game.restore(from: snap)
-        setAppOrientation(game.difficulty.prefersLandscape ? .landscapeRight : .portrait)
+        setAppOrientation(game.difficulty.prefersLandscape ? bigBoardOrientations : .portrait)
         SoloResumeStore.clear()   // 복원으로 소비 — 다음 백그라운드에서 다시 저장된다
         pendingResume = nil
     }

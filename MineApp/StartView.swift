@@ -65,9 +65,9 @@ struct RootView: View {
         }
     }
 
-    /// 난이도에 맞춰 방향을 맞추고 게임 화면으로 전환
+    /// 난이도에 맞춰 방향을 맞추고 게임 화면으로 전환 (최고급은 세로 기본 + 가로 허용)
     private func start(_ launch: GameLaunch) {
-        setAppOrientation(launch.prefersLandscape ? .landscapeRight : .portrait)
+        setAppOrientation(launch.prefersLandscape ? bigBoardOrientations : .portrait)
         withAnimation(.easeInOut(duration: 0.25)) { self.launch = launch }
     }
 
@@ -95,6 +95,8 @@ struct StartView: View {
     @State private var showProfile = false
     /// 환경설정 시트 표시 여부
     @State private var showSettings = false
+    /// 보물찾기(Phase 1 프로토타입) 표시 여부
+    @State private var showTreasure = false
 
     private let appBackground = Theme.bg
     private let contentMaxWidth: CGFloat = 460
@@ -145,6 +147,9 @@ struct StartView: View {
         .sheet(isPresented: $showTutorial) {
             TutorialView(onClose: { showTutorial = false })
         }
+        .fullScreenCover(isPresented: $showTreasure) {
+            TreasureView(onClose: { showTreasure = false })
+        }
     }
 
     // MARK: 메인 — 솔로 / 멀티 카드
@@ -164,6 +169,14 @@ struct StartView: View {
                 subtitle: "실시간 레이스 · 봇 대전 · 친구 초대",
                 color: Color(red: 0.20, green: 0.62, blue: 0.50)
             ) { showMulti = true }
+
+            // Phase 1 프로토타입 진입 (검증용 — 멀티 붙이면 정식 위치로 이동 예정)
+            modeCard(
+                emoji: "💎",
+                title: "보물찾기",
+                subtitle: "프로토타입 · 가운데 보물까지 길 뚫기",
+                color: Color(red: 0.95, green: 0.78, blue: 0.30)
+            ) { showTreasure = true }
         }
     }
 
@@ -261,11 +274,15 @@ private struct MultiMenuSheet: View {
     /// 세 모드 공통 설정 — 위쪽에서 먼저 고른다.
     @State private var rule: RaceRule = .speed
     @State private var difficulty: Difficulty = .intermediate
-    /// 친구와 함께(방 만들기 / 코드로 참가) 시트 표시 여부
-    @State private var showFriend = false
+    /// 코드로 참가 입력값
+    @State private var code = ""
+    private var normalizedCode: String { RoomCode.normalize(code) }
 
     private let sheetBackground = Theme.surface
-    private let accent = Color(red: 0.20, green: 0.62, blue: 0.50)
+    private let ruleAccent = Color(red: 0.92, green: 0.32, blue: 0.55)        // 종류 = 핑크
+    private let difficultyAccent = Color(red: 0.96, green: 0.74, blue: 0.18)  // 난이도 = 노랑
+    private let difficultyText = Color(red: 0.20, green: 0.13, blue: 0.0)     // 노랑 위 글씨(어두운 색)
+    private let friendAccent = Color(red: 0.55, green: 0.35, blue: 0.85)
 
     /// 곧장 시작하는 대전 방식(레이스 / 봇). 둘 다 위에서 고른 설정으로 시작한다.
     enum Mode: Int, Identifiable, CaseIterable {
@@ -312,16 +329,6 @@ private struct MultiMenuSheet: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(sheetBackground.ignoresSafeArea())
-        .sheet(isPresented: $showFriend) {
-            FriendRoomSheet(
-                difficulty: difficulty,
-                rule: rule,
-                onHost: { showFriend = false; onLaunch(.hostRoom(difficulty, rule)) },
-                onJoin: { code in showFriend = false; onLaunch(.joinRoom(code: code)) }
-            )
-            .presentationDetents([.large])
-            .presentationDragIndicator(.visible)
-        }
     }
 
     private var header: some View {
@@ -381,7 +388,7 @@ private struct MultiMenuSheet: View {
                     .frame(maxWidth: .infinity, minHeight: 58)
                     .padding(.vertical, 10)
                     .background(RoundedRectangle(cornerRadius: 10)
-                        .fill(rule == r ? accent : Theme.fill))
+                        .fill(rule == r ? ruleAccent : Theme.fill))
                 }
                 .buttonStyle(.plain)
             }
@@ -406,11 +413,11 @@ private struct MultiMenuSheet: View {
                             .opacity(0.85)
                             .minimumScaleFactor(0.8)
                     }
-                    .foregroundColor(difficulty == d ? .white : Theme.textSecondary)
+                    .foregroundColor(difficulty == d ? difficultyText : Theme.textSecondary)
                     .frame(maxWidth: .infinity, minHeight: 52)
                     .padding(.vertical, 8)
                     .background(RoundedRectangle(cornerRadius: 10)
-                        .fill(difficulty == d ? accent : Theme.fill))
+                        .fill(difficulty == d ? difficultyAccent : Theme.fill))
                 }
                 .buttonStyle(.plain)
             }
@@ -430,7 +437,8 @@ private struct MultiMenuSheet: View {
                 modeButton(.multiplayer)
                 modeButton(.bot)
             }
-            friendButton
+            hostButton
+            joinSection
         }
     }
 
@@ -461,21 +469,21 @@ private struct MultiMenuSheet: View {
         .buttonStyle(.plain)
     }
 
-    /// 방 코드로 친구를 초대하거나, 받은 코드로 참가
-    private var friendButton: some View {
+    /// 위에서 고른 설정으로 방을 만들고 코드를 발급(친구 초대)
+    private var hostButton: some View {
         Button {
             Haptics.tap()
-            showFriend = true
+            onLaunch(.hostRoom(difficulty, rule))
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: "person.badge.plus")
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundColor(.white)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("친구와 함께")
+                    Text("방 만들기")
                         .font(.system(size: 15, weight: .bold))
                         .foregroundColor(.white)
-                    Text("방 코드로 초대하거나 참가")
+                    Text("이 설정으로 코드를 발급해 친구를 초대")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundColor(.white.opacity(0.9))
                 }
@@ -486,9 +494,39 @@ private struct MultiMenuSheet: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
-            .background(RoundedRectangle(cornerRadius: 16).fill(Color(red: 0.55, green: 0.35, blue: 0.85)))
+            .background(RoundedRectangle(cornerRadius: 16).fill(friendAccent))
         }
         .buttonStyle(.plain)
+    }
+
+    /// 받은 코드로 참가 (방을 만든 사람의 설정을 따른다)
+    private var joinSection: some View {
+        HStack(spacing: 8) {
+            TextField("", text: Binding(get: { code }, set: { code = RoomCode.normalize($0) }),
+                      prompt: Text("코드로 참가 (예: ABC234)").foregroundColor(Theme.textTertiary))
+                .font(.system(size: 16, weight: .bold, design: .monospaced))
+                .foregroundColor(Theme.text)
+                .tracking(3)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.characters)
+                .padding(.horizontal, 14)
+                .frame(height: 48)
+                .background(RoundedRectangle(cornerRadius: 12).fill(Theme.fill))
+
+            Button {
+                Haptics.tap()
+                onLaunch(.joinRoom(code: normalizedCode))
+            } label: {
+                Text("참가")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.white)
+                    .frame(width: 72, height: 48)
+                    .background(RoundedRectangle(cornerRadius: 12)
+                        .fill(normalizedCode.count >= 4 ? friendAccent : Theme.fillElevated))
+            }
+            .buttonStyle(.plain)
+            .disabled(normalizedCode.count < 4)
+        }
     }
 }
 
@@ -544,125 +582,6 @@ private struct DifficultyPicker: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(sheetBackground.ignoresSafeArea())
-    }
-}
-
-/// 친구와 함께 — 위에서 고른 설정(종류·난이도)으로 방을 만들거나, 받은 코드로 참가하는 시트.
-/// 설정은 멀티 메뉴 위쪽에서 이미 골랐으므로 여기선 다시 묻지 않는다.
-private struct FriendRoomSheet: View {
-    let difficulty: Difficulty
-    let rule: RaceRule
-    let onHost: () -> Void
-    let onJoin: (String) -> Void
-
-    @State private var code = ""
-    private let sheetBackground = Theme.surface
-    private let accent = Color(red: 0.55, green: 0.35, blue: 0.85)
-    private var normalized: String { RoomCode.normalize(code) }
-
-    var body: some View {
-        ScrollView(showsIndicators: false) {
-            VStack(spacing: 24) {
-                header
-                hostSection
-                divider
-                joinSection
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 20)
-            .padding(.top, 22)
-            .padding(.bottom, 28)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(sheetBackground.ignoresSafeArea())
-    }
-
-    private var header: some View {
-        VStack(spacing: 4) {
-            Text("친구와 함께")
-                .font(.system(size: 18, weight: .bold))
-                .foregroundColor(Theme.text)
-            Text("방을 만들어 코드를 공유하거나, 받은 코드로 참가하세요")
-                .font(.system(size: 13))
-                .foregroundColor(Theme.textSecondary)
-                .multilineTextAlignment(.center)
-        }
-    }
-
-    // MARK: 방 만들기 — 위에서 고른 설정으로
-
-    private var hostSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            sectionLabel("방 만들기", systemImage: "plus.circle.fill")
-            Button {
-                Haptics.tap()
-                onHost()
-            } label: {
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("\(rule.title) · \(difficulty.rawValue)")
-                            .font(.system(size: 16, weight: .bold))
-                            .foregroundColor(.white)
-                        Text("이 설정으로 방을 만들고 코드를 발급해요")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundColor(.white.opacity(0.9))
-                    }
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundColor(.white.opacity(0.9))
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 14)
-                .background(RoundedRectangle(cornerRadius: 12).fill(accent))
-            }
-            .buttonStyle(.plain)
-        }
-    }
-
-    // MARK: 코드로 참가
-
-    private var joinSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            sectionLabel("코드로 참가", systemImage: "arrow.right.circle.fill")
-            Text("참가는 방을 만든 사람의 설정을 따라요")
-                .font(.system(size: 11))
-                .foregroundColor(Theme.textTertiary)
-            TextField("", text: Binding(get: { code }, set: { code = RoomCode.normalize($0) }),
-                      prompt: Text("방 코드 입력 (예: ABC234)").foregroundColor(Theme.textTertiary))
-                .font(.system(size: 20, weight: .bold, design: .monospaced))
-                .foregroundColor(Theme.text)
-                .tracking(4)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.characters)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 14)
-                .background(RoundedRectangle(cornerRadius: 12).fill(Theme.fill))
-
-            Button {
-                Haptics.tap()
-                onJoin(normalized)
-            } label: {
-                Text("참가하기")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundColor(.white)
-                    .frame(maxWidth: .infinity).frame(height: 50)
-                    .background(RoundedRectangle(cornerRadius: 12)
-                        .fill(normalized.count >= 4 ? accent : Theme.fillElevated))
-            }
-            .buttonStyle(.plain)
-            .disabled(normalized.count < 4)
-        }
-    }
-
-    private func sectionLabel(_ text: String, systemImage: String) -> some View {
-        Label(text, systemImage: systemImage)
-            .font(.system(size: 14, weight: .bold))
-            .foregroundColor(Theme.text)
-    }
-
-    private var divider: some View {
-        Rectangle().fill(Theme.fillElevated).frame(height: 1)
     }
 }
 

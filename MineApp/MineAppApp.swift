@@ -8,7 +8,7 @@ import FirebaseAuth
 
 
 /// 화면 방향 제어용 — ContentView가 난이도에 따라 orientationLock을 갱신한다.
-/// (최고급은 가로, 그 외는 세로)
+/// (최고급은 세로 기본 + 가로 허용, 그 외는 세로 고정)
 final class AppDelegate: NSObject, UIApplicationDelegate {
     static var orientationLock: UIInterfaceOrientationMask = .portrait
     func application(_ application: UIApplication,
@@ -28,6 +28,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         return true
     }
 }
+
+/// 큰 판(최고급)용 방향 — 세로를 기본으로 하되 사용자가 돌리면 가로도 되도록 둘 다 허용한다.
+/// (예전의 단방향 .landscapeRight 잠금을 대체. 보드는 확대·드래그가 있어 세로에서도 탐색 가능)
+let bigBoardOrientations: UIInterfaceOrientationMask = [.portrait, .landscapeLeft, .landscapeRight]
 
 /// 인터페이스 방향을 갱신한다 (혼자·대전·멀티 공용). 앱이 두 방향을 허용하므로 잠금 변경 + 요청으로 회전한다.
 @MainActor func setAppOrientation(_ mask: UIInterfaceOrientationMask) {

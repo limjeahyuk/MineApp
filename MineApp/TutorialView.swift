@@ -307,17 +307,12 @@ struct TutorialView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 tabBar
-                ScrollView(showsIndicators: false) {
-                    Group {
-                        switch tab {
-                        case .basics:   basicsTab
-                        case .patterns: patternsTab
-                        }
-                    }
-                    .padding(.horizontal, 18)
-                    .padding(.top, 8)
-                    .padding(.bottom, 28)
+                // 좌우로 슬라이드해서 탭을 넘길 수 있다(상단 탭 버튼과 동기화).
+                TabView(selection: $tab) {
+                    tabPage { basicsTab }.tag(Tab.basics)
+                    tabPage { patternsTab }.tag(Tab.patterns)
                 }
+                .tabViewStyle(.page(indexDisplayMode: .never))
             }
             .frame(maxWidth: .infinity)
             .background(sheetBackground.ignoresSafeArea())
@@ -354,6 +349,17 @@ struct TutorialView: View {
         .padding(.horizontal, 18)
         .padding(.top, 12)
         .padding(.bottom, 8)
+    }
+
+    /// 한 탭 페이지 — 스와이프로 넘길 수 있게 각 탭 콘텐츠를 독립 스크롤뷰로 감싼다.
+    @ViewBuilder
+    private func tabPage<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        ScrollView(showsIndicators: false) {
+            content()
+                .padding(.horizontal, 18)
+                .padding(.top, 8)
+                .padding(.bottom, 28)
+        }
     }
 
     // MARK: 튜토리얼 탭 — 게임 목표 · 기본 조작 · 화면 버튼

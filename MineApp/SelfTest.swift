@@ -305,10 +305,10 @@ enum SelfTest {
         check(vp.state == .playing, "시드 판: 첫 행동 → playing")
 
         // 최고급 난이도
-        print("\n[최고급] 18×40 초대형")
-        check(Difficulty.ultimate.rows == 18 && Difficulty.ultimate.cols == 40, "최고급 = 18×40")
+        print("\n[최고급] 40×18 초대형")
+        check(Difficulty.ultimate.rows == 40 && Difficulty.ultimate.cols == 18, "최고급 = 40×18")
         check(Difficulty.ultimate.mineCount == 180, "최고급 지뢰 = 180")
-        check(Difficulty.ultimate.prefersLandscape, "최고급은 가로 선호")
+        check(Difficulty.ultimate.prefersLandscape, "최고급은 세로 기본 + 가로 허용")
         check(GameModel.parse(code: "U-1Z")?.0 == .ultimate, "최고급 코드(U) 파싱")
 
         // ── 이어하기: 진행 중 솔로 판 스냅샷 → 저장/복원 왕복 동일성 ──────────

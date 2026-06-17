@@ -45,6 +45,14 @@ final class FirebaseMatchService: MatchService {
     private var boardHandle: DatabaseHandle?
     #endif
 
+    /// 게임 종류 구분자 — 같은 종류끼리만 매칭한다(미니스위퍼="mine", 보물찾기="treasure").
+    /// 같은 `matches` 컬렉션을 쓰되 claim에서 kind가 다른 방은 건너뛴다.
+    private let kind: String
+
+    init(kind: String = "mine") {
+        self.kind = kind
+    }
+
     // MARK: - 인증
 
     /// 보안 규칙이 auth != null 을 요구하므로, 모든 읽기/쓰기 전에 익명 로그인을 보장한다.
@@ -124,7 +132,9 @@ final class FirebaseMatchService: MatchService {
     private func claim(_ doc: QueryDocumentSnapshot, desiredRule: RaceRule? = nil) async throws -> MatchInfo? {
         let status = doc.get("status") as? String
         let rule = RaceRule(rawValue: doc.get("rule") as? String ?? "speed") ?? .speed
-        guard status == "waiting",
+        let docKind = doc.get("kind") as? String ?? "mine"   // 옛 문서엔 kind 없음 → "mine"
+        guard docKind == kind,                               // 다른 종류(보물↔미니스위퍼)는 섞이지 않게
+              status == "waiting",
               desiredRule == nil || desiredRule == rule,
               let hostId = doc.get("hostId") as? String, hostId != myId,
               let seedNum = doc.get("seed") as? NSNumber,
@@ -162,6 +172,7 @@ final class FirebaseMatchService: MatchService {
 
         var data: [String: Any] = [
             "status": "waiting",
+            "kind": kind,
             "difficulty": difficulty.rawValue,
             "seed": seed,
             "safeR": safeR,

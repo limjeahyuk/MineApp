@@ -6,6 +6,10 @@ struct MultiplayerView: View {
     @StateObject private var vm: RaceViewModel
     // 대전은 시작 시 첫 칸이 이미 열려 있으므로 깃발 모드를 기본값으로 둔다.
     @State private var flagMode = true
+    // 핀치 줌 상태. 실제 @State로 들고 있어야 대전 중 잦은 화면 갱신에도 확대가 풀리지 않는다.
+    @State private var boardZoomed = false
+    // 자동깃발(아이템) 발동 대기 — 켜지면 숫자 칸 탭이 자동깃발로 간다.
+    @State private var probing = false
     let mode: RaceMode
     let onClose: () -> Void
 
@@ -53,6 +57,16 @@ struct MultiplayerView: View {
             case .racing, .finished: raceView
             }
 
+            // 자동깃발 아이템 — 솔로처럼 초급·중급은 우하단 플로팅, 고급·최고급은 오른쪽 엣지 서랍.
+            if vm.flow == .racing {
+                AutoFlagDock(tickets: vm.game.autoFlagTickets,
+                             isPlaying: vm.game.state == .playing,
+                             difficulty: vm.game.difficulty,
+                             probing: $probing,
+                             drawerBottomPadding: vm.game.difficulty.prefersLandscape ? 40 : 96)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            }
+
             if vm.flow == .finished, let result = vm.result {
                 resultOverlay(result)
                     .transition(.opacity)
@@ -71,9 +85,13 @@ struct MultiplayerView: View {
         .onChange(of: vm.shouldExit) { _, exit in
             if exit { onClose() }
         }
+        // 레이스가 아니면(검색·종료·재매칭) 자동깃발 발동 대기를 해제한다.
+        .onChange(of: vm.flow) { _, flow in
+            if flow != .racing { probing = false }
+        }
         // 코드로 참가는 매칭 전 난이도를 모르므로, 매칭되면 보드 방향을 맞춘다.
         .onChange(of: vm.match?.difficulty) { _, diff in
-            if let diff { setAppOrientation(diff.prefersLandscape ? .landscapeRight : .portrait) }
+            if let diff { setAppOrientation(diff.prefersLandscape ? bigBoardOrientations : .portrait) }
         }
     }
 
@@ -185,11 +203,19 @@ struct MultiplayerView: View {
     private var raceView: some View {
         VStack(spacing: 10) {
             raceTopBar
-            BoardView(game: vm.game, flagMode: flagMode)
+            BoardView(game: vm.game, flagMode: flagMode, zoomedIn: $boardZoomed,
+                      probeMode: probing, onProbe: handleProbe)
         }
         .padding(.horizontal, 8)
         .padding(.top, 8)
         .padding(.bottom, 12)
+    }
+
+    /// 자동깃발 발동 중 숫자 칸을 탭하면 호출 — 주변 지뢰에 자동 깃발(공유 보드면 내 색으로 차지)을 시도한다.
+    private func handleProbe(_ r: Int, _ c: Int) {
+        let used = vm.game.useAutoFlag(r, c)
+        probing = false
+        if used { Haptics.notify(.success) } else { Haptics.tap() }
     }
 
     private var raceTopBar: some View {
