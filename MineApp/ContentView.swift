@@ -17,6 +17,7 @@ struct ContentView: View {
     @GestureState private var drawerDrag: CGFloat = 0   // 드래그 중 실시간 이동량
     @State private var showLossPopup = false // 패배 시 재시도 팝업
     @State private var showWinPopup = false  // 클리어 시 결과 팝업
+    @State private var winCelebrate = false   // 클리어 팝업 등장 축하 애니메이션 트리거
     @State private var winRank: Int? = nil    // 클리어 시 전체 등수 (로딩 중·오프라인이면 nil)
     @State private var rankLoading = false    // 등수 조회 중
     @State private var showCodeSheet = false // 판 코드(시드) 시트
@@ -762,8 +763,17 @@ struct ContentView: View {
             Color.black.opacity(0.6)
                 .ignoresSafeArea()
 
+            // 색종이 축하 효과 — 카드 뒤에서 쏟아진다
+            ConfettiView()
+
             VStack(spacing: 12) {
-                Text("🎉").font(.system(size: 54))
+                // 이모지는 카드보다 살짝 늦게 통통 튀어 오른다
+                Text("🎉")
+                    .font(.system(size: 54))
+                    .scaleEffect(winCelebrate ? 1 : 0.2)
+                    .rotationEffect(.degrees(winCelebrate ? 0 : -30))
+                    .animation(.spring(response: 0.55, dampingFraction: 0.5).delay(0.12),
+                               value: winCelebrate)
                 Text("클리어!")
                     .font(.system(size: 22, weight: .heavy, design: .rounded))
                     .foregroundColor(Theme.text)
@@ -780,6 +790,10 @@ struct ContentView: View {
                         .foregroundColor(.black)
                         .padding(.horizontal, 12).padding(.vertical, 5)
                         .background(Capsule().fill(gold))
+                        .scaleEffect(winCelebrate ? 1.0 : 0.9)
+                        .shadow(color: gold.opacity(winCelebrate ? 0.7 : 0.0), radius: 10)
+                        .animation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true),
+                                   value: winCelebrate)
                 } else if let d = result?.difficulty, let best = RankingStore.shared.bestLocal(d) {
                     Text("내 최고 \(winTimeLabel(best))")
                         .font(.system(size: 13, weight: .semibold))
@@ -859,16 +873,111 @@ struct ContentView: View {
             .background(
                 RoundedRectangle(cornerRadius: 20)
                     .fill(Theme.fill)
-                    .overlay(RoundedRectangle(cornerRadius: 20).stroke(gold.opacity(0.4), lineWidth: 1))
+                    .overlay(RoundedRectangle(cornerRadius: 20).stroke(gold.opacity(0.5), lineWidth: 1.5))
+                    .shadow(color: gold.opacity(0.35), radius: 26)   // 금빛 글로우로 특별한 느낌
             )
+            // 카드가 통통 튀며 등장 (스프링 오버슈트)
+            .scaleEffect(winCelebrate ? 1 : 0.7)
+            .opacity(winCelebrate ? 1 : 0)
+            .animation(.spring(response: 0.45, dampingFraction: 0.68), value: winCelebrate)
             .padding(36)
         }
+        .onAppear {
+            winCelebrate = false
+            // 다음 런루프에서 켜야 0.7→1 스프링이 확실히 재생된다
+            DispatchQueue.main.async { winCelebrate = true }
+        }
+        .onDisappear { winCelebrate = false }
         .transition(.opacity)
     }
 
     /// 60초 미만은 "X초", 그 이상은 "M:SS".
     private func winTimeLabel(_ sec: Int) -> String {
         sec < 60 ? "\(sec)초" : String(format: "%d:%02d", sec / 60, sec % 60)
+    }
+}
+
+// MARK: - 축하 색종이 효과
+
+/// 클리어 팝업 뒤에서 화면 위로 쏟아지는 색종이 애니메이션.
+/// 등장할 때마다 무작위 색·크기·낙하 속도·회전으로 새로 뿌려진다. (입력은 통과시킨다)
+private struct ConfettiView: View {
+    /// 색종이 한 조각의 무작위 속성
+    private struct Piece: Identifiable {
+        let id: Int
+        let x: CGFloat        // 시작 가로 위치 (0…1, 화면 너비 비율)
+        let color: Color
+        let size: CGFloat
+        let delay: Double
+        let duration: Double
+        let spin: Double      // 떨어지며 도는 각도
+        let drift: CGFloat    // 좌우로 흩날리는 양
+        let isRect: Bool      // 사각/원 조각 섞기
+    }
+
+    @State private var falling = false
+    private let pieces: [Piece]
+
+    private static let palette: [Color] = [
+        Color(red: 0.95, green: 0.30, blue: 0.40),   // 빨강
+        Color(red: 0.98, green: 0.78, blue: 0.30),   // 금색
+        Color(red: 0.30, green: 0.75, blue: 0.55),   // 초록
+        Color(red: 0.30, green: 0.55, blue: 0.95),   // 파랑
+        Color(red: 0.70, green: 0.45, blue: 0.95),   // 보라
+        Color(red: 0.98, green: 0.55, blue: 0.75),   // 분홍
+    ]
+
+    init(count: Int = 70) {
+        pieces = (0..<count).map { i in
+            Piece(
+                id: i,
+                x: CGFloat.random(in: 0...1),
+                color: Self.palette.randomElement()!,
+                size: CGFloat.random(in: 7...13),
+                delay: Double.random(in: 0...1.4),
+                duration: Double.random(in: 2.2...3.8),
+                spin: Double.random(in: 240...900) * (Bool.random() ? 1 : -1),
+                drift: CGFloat.random(in: -45...45),
+                isRect: Bool.random()
+            )
+        }
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                ForEach(pieces) { p in
+                    shape(p)
+                        .position(
+                            x: p.x * geo.size.width + (falling ? p.drift : 0),
+                            y: falling ? geo.size.height + 50 : -50
+                        )
+                        .rotationEffect(.degrees(falling ? p.spin : 0))
+                        .animation(
+                            .easeIn(duration: p.duration)
+                                .delay(p.delay)
+                                .repeatForever(autoreverses: false),
+                            value: falling
+                        )
+                }
+            }
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .onAppear { falling = true }
+    }
+
+    @ViewBuilder
+    private func shape(_ p: Piece) -> some View {
+        if p.isRect {
+            RoundedRectangle(cornerRadius: 1.5)
+                .fill(p.color)
+                .frame(width: p.size, height: p.size * 0.45)
+        } else {
+            Circle()
+                .fill(p.color)
+                .frame(width: p.size * 0.8, height: p.size * 0.8)
+        }
     }
 }
 

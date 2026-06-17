@@ -124,7 +124,7 @@ struct StartView: View {
             SettingsView(onClose: { showSettings = false })
         }
         .sheet(isPresented: $showSolo) {
-            DifficultyPicker(title: "솔로 플레이", showRule: false) { d, _ in
+            DifficultyPicker(title: "솔로 플레이") { d in
                 showSolo = false
                 onLaunch(.solo(d))
             }
@@ -252,18 +252,22 @@ struct StartView: View {
     }
 }
 
-/// 멀티 메뉴 시트 — 멀티 카드를 누르면 뜨며, 실시간 레이스 / 봇 대전 / 친구와 대전을 고른다.
+/// 멀티 메뉴 시트 — 멀티 카드를 누르면 뜬다.
+/// 세 모드(레이스·봇·친구)가 공유하는 설정(종류·난이도)을 위쪽에서 먼저 고르고,
+/// 아래에서 어떤 방식으로 대전할지 선택한다.
 private struct MultiMenuSheet: View {
     let onLaunch: (GameLaunch) -> Void
 
-    /// 난이도 선택 시트를 띄울 모드 (nil이면 닫힘)
-    @State private var pickerFor: Mode? = nil
-    /// 친구와 대전(방 코드) 시트 표시 여부
+    /// 세 모드 공통 설정 — 위쪽에서 먼저 고른다.
+    @State private var rule: RaceRule = .speed
+    @State private var difficulty: Difficulty = .intermediate
+    /// 친구와 함께(방 만들기 / 코드로 참가) 시트 표시 여부
     @State private var showFriend = false
 
     private let sheetBackground = Theme.surface
+    private let accent = Color(red: 0.20, green: 0.62, blue: 0.50)
 
-    /// 시작 전 난이도 선택이 필요한 멀티 모드
+    /// 곧장 시작하는 대전 방식(레이스 / 봇). 둘 다 위에서 고른 설정으로 시작한다.
     enum Mode: Int, Identifiable, CaseIterable {
         case multiplayer, bot
         var id: Int { rawValue }
@@ -275,8 +279,8 @@ private struct MultiMenuSheet: View {
         }
         var subtitle: String {
             switch self {
-            case .multiplayer: return "레이스·지뢰·합동"
-            case .bot:         return "스피드·지뢰·합동"
+            case .multiplayer: return "실시간 상대 매칭"
+            case .bot:         return "오프라인 봇 대전"
             }
         }
         var icon: String {
@@ -295,13 +299,11 @@ private struct MultiMenuSheet: View {
 
     var body: some View {
         ScrollView(showsIndicators: false) {
-            VStack(spacing: 14) {
+            VStack(spacing: 18) {
                 header
-                HStack(spacing: 10) {
-                    modeButton(.multiplayer)
-                    modeButton(.bot)
-                }
-                friendButton
+                settingsSection
+                divider
+                modeSection
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 20)
@@ -310,20 +312,11 @@ private struct MultiMenuSheet: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(sheetBackground.ignoresSafeArea())
-        .sheet(item: $pickerFor) { mode in
-            DifficultyPicker(title: mode.title, showRule: true) { d, rule in
-                pickerFor = nil
-                switch mode {
-                case .multiplayer: onLaunch(.quickRace(d, rule))
-                case .bot:         onLaunch(.bot(d, rule))
-                }
-            }
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
-        }
         .sheet(isPresented: $showFriend) {
             FriendRoomSheet(
-                onHost: { d, rule in showFriend = false; onLaunch(.hostRoom(d, rule)) },
+                difficulty: difficulty,
+                rule: rule,
+                onHost: { showFriend = false; onLaunch(.hostRoom(difficulty, rule)) },
                 onJoin: { code in showFriend = false; onLaunch(.joinRoom(code: code)) }
             )
             .presentationDetents([.large])
@@ -336,16 +329,118 @@ private struct MultiMenuSheet: View {
             Text("멀티 플레이")
                 .font(.system(size: 18, weight: .bold))
                 .foregroundColor(Theme.text)
-            Text("대전 방식을 선택하세요")
+            Text("설정을 고른 뒤 대전 방식을 선택하세요")
                 .font(.system(size: 13))
                 .foregroundColor(Theme.textSecondary)
+        }
+    }
+
+    // MARK: 설정 — 종류 / 난이도 (세 모드 공통)
+
+    private var settingsSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 8) {
+                settingLabel("종류")
+                rulePicker
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                settingLabel("난이도")
+                difficultyPicker
+            }
+        }
+    }
+
+    private func settingLabel(_ text: String) -> some View {
+        HStack {
+            Text(text)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(Theme.textSecondary)
+            Spacer()
+        }
+    }
+
+    /// 승리 규칙 선택 (스피드 / 지뢰 대결 / 합동)
+    private var rulePicker: some View {
+        HStack(spacing: 8) {
+            ForEach(RaceRule.allCases, id: \.rawValue) { r in
+                Button {
+                    Haptics.tap()
+                    rule = r
+                } label: {
+                    VStack(spacing: 3) {
+                        Text(r.title)
+                            .font(.system(size: 14, weight: .bold))
+                        Text(r.subtitle)
+                            .font(.system(size: 10, weight: .medium))
+                            .opacity(0.85)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.center)
+                            .minimumScaleFactor(0.8)
+                    }
+                    .foregroundColor(rule == r ? .white : Theme.textSecondary)
+                    .frame(maxWidth: .infinity, minHeight: 58)
+                    .padding(.vertical, 10)
+                    .background(RoundedRectangle(cornerRadius: 10)
+                        .fill(rule == r ? accent : Theme.fill))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    /// 난이도 선택 (초급 / 중급 / 고급 / 최고급)
+    private var difficultyPicker: some View {
+        HStack(spacing: 8) {
+            ForEach(Difficulty.allCases) { d in
+                Button {
+                    Haptics.tap()
+                    difficulty = d
+                } label: {
+                    VStack(spacing: 3) {
+                        Text(d.rawValue)
+                            .font(.system(size: 14, weight: .bold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                        Text("\(d.rows)×\(d.cols)")
+                            .font(.system(size: 10, weight: .medium))
+                            .opacity(0.85)
+                            .minimumScaleFactor(0.8)
+                    }
+                    .foregroundColor(difficulty == d ? .white : Theme.textSecondary)
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .padding(.vertical, 8)
+                    .background(RoundedRectangle(cornerRadius: 10)
+                        .fill(difficulty == d ? accent : Theme.fill))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var divider: some View {
+        Rectangle().fill(Theme.fillElevated).frame(height: 1)
+    }
+
+    // MARK: 대전 방식 — 레이스 / 봇 / 친구 (위에서 고른 설정으로 시작)
+
+    private var modeSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            settingLabel("대전 방식")
+            HStack(spacing: 10) {
+                modeButton(.multiplayer)
+                modeButton(.bot)
+            }
+            friendButton
         }
     }
 
     private func modeButton(_ mode: Mode) -> some View {
         Button {
             Haptics.tap()
-            pickerFor = mode
+            switch mode {
+            case .multiplayer: onLaunch(.quickRace(difficulty, rule))
+            case .bot:         onLaunch(.bot(difficulty, rule))
+            }
         } label: {
             VStack(spacing: 7) {
                 Image(systemName: mode.icon)
@@ -366,7 +461,7 @@ private struct MultiMenuSheet: View {
         .buttonStyle(.plain)
     }
 
-    /// 방 코드로 친구를 초대해 실시간 대결
+    /// 방 코드로 친구를 초대하거나, 받은 코드로 참가
     private var friendButton: some View {
         Button {
             Haptics.tap()
@@ -377,10 +472,10 @@ private struct MultiMenuSheet: View {
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundColor(.white)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("친구와 대전")
+                    Text("친구와 함께")
                         .font(.system(size: 15, weight: .bold))
                         .foregroundColor(.white)
-                    Text("방 코드로 초대 · 실시간 대결")
+                    Text("방 코드로 초대하거나 참가")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundColor(.white.opacity(0.9))
                 }
@@ -397,15 +492,12 @@ private struct MultiMenuSheet: View {
     }
 }
 
-/// 멀티/대전 시작 전 난이도 선택 시트 (봇전은 규칙도 함께 고른다)
+/// 솔로 플레이 시작 전 난이도 선택 시트
 private struct DifficultyPicker: View {
     let title: String
-    var showRule: Bool = false
-    let onPick: (Difficulty, RaceRule) -> Void
+    let onPick: (Difficulty) -> Void
 
-    @State private var rule: RaceRule = .speed
     private let sheetBackground = Theme.surface
-    private let accent = Color(red: 0.20, green: 0.62, blue: 0.50)
 
     var body: some View {
         VStack(spacing: 0) {
@@ -413,24 +505,18 @@ private struct DifficultyPicker: View {
                 Text(title)
                     .font(.system(size: 18, weight: .bold))
                     .foregroundColor(Theme.text)
-                Text(showRule ? "규칙과 난이도를 선택하세요" : "난이도를 선택하세요")
+                Text("난이도를 선택하세요")
                     .font(.system(size: 13))
                     .foregroundColor(Theme.textSecondary)
             }
             .padding(.top, 22)
             .padding(.bottom, 16)
 
-            if showRule {
-                rulePicker
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 14)
-            }
-
             VStack(spacing: 10) {
                 ForEach(Difficulty.allCases) { d in
                     Button {
                         Haptics.tap()
-                        onPick(d, rule)
+                        onPick(d)
                     } label: {
                         HStack {
                             Text(d.rawValue)
@@ -459,44 +545,17 @@ private struct DifficultyPicker: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(sheetBackground.ignoresSafeArea())
     }
-
-    /// 승리 규칙 선택 (스피드 / 지뢰 대결)
-    private var rulePicker: some View {
-        HStack(spacing: 8) {
-            ForEach(RaceRule.allCases, id: \.rawValue) { r in
-                Button {
-                    Haptics.tap()
-                    rule = r
-                } label: {
-                    VStack(spacing: 3) {
-                        Text(r.title)
-                            .font(.system(size: 14, weight: .bold))
-                        Text(r.subtitle)
-                            .font(.system(size: 10, weight: .medium))
-                            .opacity(0.85)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.center)
-                            .minimumScaleFactor(0.8)
-                    }
-                    .foregroundColor(rule == r ? .white : Theme.textSecondary)
-                    .frame(maxWidth: .infinity, minHeight: 58)
-                    .padding(.vertical, 10)
-                    .background(RoundedRectangle(cornerRadius: 10)
-                        .fill(rule == r ? accent : Theme.fill))
-                }
-                .buttonStyle(.plain)
-            }
-        }
-    }
 }
 
-/// 친구와 대전 — 방 만들기(코드 발급) / 코드로 참가 선택 시트
+/// 친구와 함께 — 위에서 고른 설정(종류·난이도)으로 방을 만들거나, 받은 코드로 참가하는 시트.
+/// 설정은 멀티 메뉴 위쪽에서 이미 골랐으므로 여기선 다시 묻지 않는다.
 private struct FriendRoomSheet: View {
-    let onHost: (Difficulty, RaceRule) -> Void
+    let difficulty: Difficulty
+    let rule: RaceRule
+    let onHost: () -> Void
     let onJoin: (String) -> Void
 
     @State private var code = ""
-    @State private var rule: RaceRule = .speed
     private let sheetBackground = Theme.surface
     private let accent = Color(red: 0.55, green: 0.35, blue: 0.85)
     private var normalized: String { RoomCode.normalize(code) }
@@ -520,7 +579,7 @@ private struct FriendRoomSheet: View {
 
     private var header: some View {
         VStack(spacing: 4) {
-            Text("친구와 대전")
+            Text("친구와 함께")
                 .font(.system(size: 18, weight: .bold))
                 .foregroundColor(Theme.text)
             Text("방을 만들어 코드를 공유하거나, 받은 코드로 참가하세요")
@@ -530,36 +589,34 @@ private struct FriendRoomSheet: View {
         }
     }
 
-    // MARK: 방 만들기
+    // MARK: 방 만들기 — 위에서 고른 설정으로
 
     private var hostSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             sectionLabel("방 만들기", systemImage: "plus.circle.fill")
-            rulePicker
-            ForEach(Difficulty.allCases) { d in
-                Button {
-                    Haptics.tap()
-                    onHost(d, rule)
-                } label: {
-                    HStack {
-                        Text(d.rawValue)
+            Button {
+                Haptics.tap()
+                onHost()
+            } label: {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("\(rule.title) · \(difficulty.rawValue)")
                             .font(.system(size: 16, weight: .bold))
-                            .foregroundColor(Theme.text)
-                        Spacer()
-                        Text("\(d.rows)×\(d.cols) · 지뢰 \(d.mineCount)")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundColor(Theme.textSecondary)
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundColor(Theme.textTertiary)
-                            .padding(.leading, 4)
+                            .foregroundColor(.white)
+                        Text("이 설정으로 방을 만들고 코드를 발급해요")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundColor(.white.opacity(0.9))
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 13)
-                    .background(RoundedRectangle(cornerRadius: 12).fill(Theme.fill))
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundColor(.white.opacity(0.9))
                 }
-                .buttonStyle(.plain)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+                .background(RoundedRectangle(cornerRadius: 12).fill(accent))
             }
+            .buttonStyle(.plain)
         }
     }
 
@@ -568,6 +625,9 @@ private struct FriendRoomSheet: View {
     private var joinSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             sectionLabel("코드로 참가", systemImage: "arrow.right.circle.fill")
+            Text("참가는 방을 만든 사람의 설정을 따라요")
+                .font(.system(size: 11))
+                .foregroundColor(Theme.textTertiary)
             TextField("", text: Binding(get: { code }, set: { code = RoomCode.normalize($0) }),
                       prompt: Text("방 코드 입력 (예: ABC234)").foregroundColor(Theme.textTertiary))
                 .font(.system(size: 20, weight: .bold, design: .monospaced))
@@ -592,35 +652,6 @@ private struct FriendRoomSheet: View {
             }
             .buttonStyle(.plain)
             .disabled(normalized.count < 4)
-        }
-    }
-
-    /// 승리 규칙 선택 (스피드 / 지뢰 사냥)
-    private var rulePicker: some View {
-        HStack(spacing: 8) {
-            ForEach(RaceRule.allCases, id: \.rawValue) { r in
-                Button {
-                    Haptics.tap()
-                    rule = r
-                } label: {
-                    VStack(spacing: 3) {
-                        Text(r.title)
-                            .font(.system(size: 14, weight: .bold))
-                        Text(r.subtitle)
-                            .font(.system(size: 10, weight: .medium))
-                            .opacity(0.85)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.center)
-                            .minimumScaleFactor(0.8)
-                    }
-                    .foregroundColor(rule == r ? .white : Theme.textSecondary)
-                    .frame(maxWidth: .infinity, minHeight: 58)
-                    .padding(.vertical, 10)
-                    .background(RoundedRectangle(cornerRadius: 10)
-                        .fill(rule == r ? accent : Theme.fill))
-                }
-                .buttonStyle(.plain)
-            }
         }
     }
 

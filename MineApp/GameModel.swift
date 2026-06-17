@@ -497,7 +497,7 @@ final class GameModel: ObservableObject {
     /// - 대상은 이미 열린 숫자 칸(adjacent > 0)이어야 한다. (닫힌 칸·빈 칸·지뢰 칸엔 못 쓴다)
     /// - 주변의 '닫혀 있고 깃발도 없는 지뢰' 칸에만 깃발을 세운다. 이미 깃발/열린 칸은 건드리지 않는다.
     /// - 새로 깃발을 하나라도 세웠으면 티켓 1 차감 후 true. 세울 게 없으면 소비하지 않고 false.
-    /// - 티켓을 쓴 판은 이어하기와 마찬가지로 최고기록·랭킹에 남기지 않는다(보조 도구라 공정성).
+    /// - 티켓을 써도 최고기록·랭킹에는 정상 기록된다(기본 제공 보조 도구라 허용).
     @discardableResult
     func useAutoFlag(_ r: Int, _ c: Int) -> Bool {
         guard isSolo, !shared else { return false }                 // 솔로 전용
@@ -520,7 +520,7 @@ final class GameModel: ObservableObject {
 
         onLocalAction?()
         autoFlagTickets -= 1
-        didContinue = true            // 보조 도구 사용 → 기록/랭킹 제외(이어하기와 동일)
+        // 자동깃발은 기본 제공 보조 도구 → 써도 기록/랭킹에 정상 반영(이어하기와 달리 제외하지 않는다).
 
         for (nr, nc) in toFlag {
             grid[nr][nc].isFlagged = true
