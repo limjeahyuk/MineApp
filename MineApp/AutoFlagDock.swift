@@ -7,7 +7,8 @@ import SwiftUI
 struct AutoFlagDock: View {
     let tickets: Int
     let isPlaying: Bool
-    let difficulty: Difficulty
+    /// 칸이 많아 화면이 빽빽한 큰 보드는 아이템을 오른쪽 엣지 서랍에 숨긴다(고급·최고급·보물찾기).
+    let usesEdgeDrawer: Bool
     @Binding var probing: Bool
     /// 엣지 서랍을 쓰는 큰 보드에서 바닥으로부터 띄울 높이(가로/세로에 따라 호출부가 조절).
     var drawerBottomPadding: CGFloat = 96
@@ -18,8 +19,6 @@ struct AutoFlagDock: View {
 
     private let itemAccent = Color(red: 0.58, green: 0.42, blue: 0.96)   // 자동깃발 보라
 
-    /// 고급·최고급은 칸이 많아 화면이 빽빽하므로 아이템을 엣지 서랍에 숨긴다.
-    private var usesEdgeDrawer: Bool { difficulty == .expert || difficulty == .ultimate }
     private var disabled: Bool { tickets <= 0 || !isPlaying }
 
     var body: some View {
@@ -102,21 +101,17 @@ struct AutoFlagDock: View {
                 Haptics.tap()
                 if probing { probing = false } else { drawerOpen.toggle() }
             } label: {
-                VStack(spacing: 3) {
-                    Image(systemName: drawerHandleIcon)
-                        .font(.system(size: 12, weight: .black))
-                    if !probing && tickets > 0 {
-                        Text("\(tickets)")
-                            .font(.system(size: 10, weight: .heavy, design: .rounded))
-                    }
-                }
-                .foregroundColor(.white)
-                .frame(width: 18, height: 84)
-                .background(
-                    UnevenRoundedRectangle(topLeadingRadius: 12, bottomLeadingRadius: 12)
-                        .fill(probing ? itemAccent : itemAccent.opacity(0.9))
-                        .shadow(color: .black.opacity(0.35), radius: 4, x: -2, y: 0)
-                )
+                // 숫자 대신 색으로 보유 여부 표시 — 아이템 있으면 보라(아이템 색), 없으면 회색.
+                Image(systemName: drawerHandleIcon)
+                    .font(.system(size: 13, weight: .black))
+                    .foregroundColor(.white)
+                    .frame(width: 18, height: 84)
+                    .background(
+                        UnevenRoundedRectangle(topLeadingRadius: 12, bottomLeadingRadius: 12)
+                            .fill(probing ? itemAccent
+                                           : (disabled ? Color.gray.opacity(0.55) : itemAccent.opacity(0.9)))
+                            .shadow(color: .black.opacity(0.35), radius: 4, x: -2, y: 0)
+                    )
             }
             .buttonStyle(.plain)
         }
@@ -134,6 +129,7 @@ struct AutoFlagDock: View {
         )
         .animation(.easeInOut(duration: 0.2), value: drawerOpen)
         .animation(.easeInOut(duration: 0.15), value: probing)
+        .animation(.easeInOut(duration: 0.15), value: disabled)
     }
 
     private var drawerHandleIcon: String {

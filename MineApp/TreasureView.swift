@@ -7,6 +7,7 @@ struct TreasureView: View {
 
     @StateObject private var game = TreasureModel(size: 51)
     @State private var flagMode = true     // 보물찾기는 깃발 위주 플레이라 기본 ON
+    @State private var probing = false     // 자동깃발 아이템 발동 대기
 
     private let gold = Color(red: 0.95, green: 0.78, blue: 0.30)
 
@@ -16,14 +17,34 @@ struct TreasureView: View {
             VStack(spacing: 10) {
                 topBar
                 hint
-                TreasureBoardView(game: game, flagMode: flagMode)
+                TreasureBoardView(game: game, flagMode: flagMode,
+                                  probeMode: probing, onProbe: handleProbe)
                 bottomBar
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
 
+            // 자동깃발 아이템 — 보드가 커서 오른쪽 엣지 서랍으로 띄운다.
+            if game.state == .playing {
+                AutoFlagDock(tickets: game.autoFlagTickets,
+                             isPlaying: game.state == .playing,
+                             usesEdgeDrawer: true,
+                             probing: $probing,
+                             drawerBottomPadding: 110)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            }
+
             if game.won { winOverlay }
         }
+        .onChange(of: game.state) { _, s in
+            if s != .playing { probing = false }   // 게임 끝/리셋 → 발동 대기 해제
+        }
+    }
+
+    /// 자동깃발 발동 중 숫자 칸을 탭하면 호출 — 주변 지뢰에 깃발을 꽂고 발동을 끈다.
+    private func handleProbe(_ r: Int, _ c: Int) {
+        game.useAutoFlag(r, c)
+        probing = false
     }
 
     // MARK: 상단 바

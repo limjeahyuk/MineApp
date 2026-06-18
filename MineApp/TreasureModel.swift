@@ -47,6 +47,7 @@ final class TreasureModel: ObservableObject {
     @Published private(set) var elapsed = 0
     @Published private(set) var minesHit = 0          // 지뢰 밟은 횟수(패널티 발동 수)
     @Published private(set) var revealedCount = 0
+    @Published private(set) var autoFlagTickets = 0    // 자동깃발 아이템 남은 횟수(판 시작 시 지급)
     /// 지뢰를 밟은 칸의 폭발 효과 — 잠시 뒤 자동으로 사라진다. 뷰가 이 목록을 그린다.
     @Published private(set) var blasts: [Blast] = []
 
@@ -58,6 +59,7 @@ final class TreasureModel: ObservableObject {
 
     private var timer: Timer?
     private static let neighbors = [(-1,-1),(-1,0),(-1,1),(0,-1),(0,1),(1,-1),(1,0),(1,1)]
+    static let startingItems = 5   // 판 시작 시 지급하는 자동깃발 아이템 수
 
     init(size: Int = 51) {
         self.size = size | 1    // 짝수면 +1 해서 홀수로(정중앙 보장)
@@ -122,6 +124,7 @@ final class TreasureModel: ObservableObject {
         elapsed = 0
         minesHit = 0
         revealedCount = 0
+        autoFlagTickets = Self.startingItems   // 새 판 → 자동깃발 아이템 충전
         blasts.removeAll()
         stunned = false
         pendingSafe.removeAll(); pendingExploded.removeAll()
@@ -261,6 +264,35 @@ final class TreasureModel: ObservableObject {
         Haptics.tap()
     }
 
+    /// 숫자 칸 주변 8칸의 깃발을 모두 제거한다(코드로 지뢰가 터졌을 때 잘못 꽂힌 깃발 정리).
+    private func clearFlagsAround(_ r: Int, _ c: Int) {
+        for (dr, dc) in Self.neighbors where inBounds(r + dr, c + dc) {
+            grid[r + dr][c + dc].isFlagged = false
+        }
+    }
+
+    /// 자동깃발 아이템 — 열린 숫자 칸을 고르면 주변의 '닫혀 있고 깃발 없는 진짜 지뢰'에 깃발을 꽂는다.
+    /// 하나라도 꽂으면 아이템 1개를 쓰고 true. 꽂을 지뢰가 없으면 소비하지 않고 false.
+    /// (깃발은 로컬 표시용 — 공유 보드에서도 상대에게 동기화하지 않는다.)
+    @discardableResult
+    func useAutoFlag(_ r: Int, _ c: Int) -> Bool {
+        guard state == .playing, !stunned, autoFlagTickets > 0, inBounds(r, c) else { return false }
+        let cell = grid[r][c]
+        guard cell.isRevealed, !cell.isMine, cell.adjacent > 0 else { return false }   // 열린 숫자 칸만
+
+        var toFlag: [(Int, Int)] = []
+        for (dr, dc) in Self.neighbors where inBounds(r + dr, c + dc) {
+            let n = grid[r + dr][c + dc]
+            if n.isMine && !n.isFlagged && !n.isRevealed { toFlag.append((r + dr, c + dc)) }
+        }
+        guard !toFlag.isEmpty else { return false }   // 꽂을 지뢰가 없으면 아이템을 쓰지 않는다
+
+        autoFlagTickets -= 1
+        for (nr, nc) in toFlag { grid[nr][nc].isFlagged = true }
+        Haptics.tap()
+        return true
+    }
+
     /// 탭 한 번 — 닫힌 칸이면 열기, 열린 숫자면 코드(주변 일괄 열기).
     func primaryTap(_ r: Int, _ c: Int) {
         guard inBounds(r, c) else { return }
@@ -273,17 +305,18 @@ final class TreasureModel: ObservableObject {
         guard state == .playing, !stunned, inBounds(r, c) else { return }
         let cell = grid[r][c]
         guard cell.isRevealed, cell.adjacent > 0 else { return }
-        var flags = 0
+        // 숫자 충족 = 주변의 깃발 + 이미 터진 지뢰 합. (예: 3 주변에 터진 폭탄 1 + 깃발 2 → 열림)
+        var satisfied = 0
         var covered: [(Int, Int)] = []
         for (dr, dc) in Self.neighbors where inBounds(r + dr, c + dc) {
             let n = grid[r + dr][c + dc]
-            if n.isFlagged { flags += 1 }
+            if n.isFlagged || n.exploded { satisfied += 1 }
             else if !n.isRevealed { covered.append((r + dr, c + dc)) }
         }
-        guard flags == cell.adjacent, !covered.isEmpty else { return }
+        guard satisfied == cell.adjacent, !covered.isEmpty else { return }
         if shared { pendingSafe.removeAll(); pendingExploded.removeAll() }
         var hitMine = false
-        for (nr, nc) in covered where !grid[nr][nc].isFlagged {
+        for (nr, nc) in covered {
             if grid[nr][nc].isMine {
                 minesHit += 1; hitMine = true
                 emitBlast(nr, nc)
@@ -292,6 +325,8 @@ final class TreasureModel: ObservableObject {
                 revealFlood(nr, nc, owner: .me)
             }
         }
+        // 깃발을 잘못 꽂아 지뢰가 터졌으면, 이 숫자 주변 깃발을 모두 떼어 다시 표시할 수 있게 한다.
+        if hitMine { clearFlagsAround(r, c) }
         if shared {
             flushPush()
             if hitMine { applyStun() } else { Haptics.tap() }

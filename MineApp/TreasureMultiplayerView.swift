@@ -168,6 +168,7 @@ private struct TreasureMenuView: View {
 struct TreasureMultiplayerView: View {
     @StateObject private var vm: TreasureRaceViewModel
     @State private var flagMode = true
+    @State private var probing = false     // 자동깃발 아이템 발동 대기
     let entry: TreasureRaceEntry
     let onClose: () -> Void
 
@@ -196,6 +197,15 @@ struct TreasureMultiplayerView: View {
             case .searching: searchingView
             case .racing, .finished: raceView
             }
+            // 자동깃발 아이템 — 큰 보드라 오른쪽 엣지 서랍으로.
+            if vm.flow == .racing {
+                AutoFlagDock(tickets: vm.game.autoFlagTickets,
+                             isPlaying: vm.game.state == .playing && !vm.game.stunned,
+                             usesEdgeDrawer: true,
+                             probing: $probing,
+                             drawerBottomPadding: 40)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            }
             if vm.flow == .finished, let result = vm.result {
                 resultOverlay(result).transition(.opacity)
             }
@@ -206,6 +216,15 @@ struct TreasureMultiplayerView: View {
         .animation(.easeInOut(duration: 0.15), value: vm.game.stunned)
         .onAppear { vm.start(entry) }
         .onDisappear { vm.leave() }
+        // 레이스가 아니거나 지뢰로 멈춘 동안엔 발동 대기를 해제한다.
+        .onChange(of: vm.flow) { _, flow in if flow != .racing { probing = false } }
+        .onChange(of: vm.game.stunned) { _, stunned in if stunned { probing = false } }
+    }
+
+    /// 자동깃발 발동 중 숫자 칸을 탭하면 호출 — 주변 지뢰에 깃발을 꽂고 발동을 끈다.
+    private func handleProbe(_ r: Int, _ c: Int) {
+        vm.game.useAutoFlag(r, c)
+        probing = false
     }
 
     /// 지뢰를 밟아 잠깐 멈춘 동안 표시되는 배너.
@@ -328,7 +347,8 @@ struct TreasureMultiplayerView: View {
         VStack(spacing: 10) {
             raceTopBar
             // 게스트(우하단 출발)는 보드를 뒤집어 그려 '내 출발점=좌상단'으로 통일한다.
-            TreasureBoardView(game: vm.game, flagMode: flagMode, flipped: vm.game.myStart != (0, 0))
+            TreasureBoardView(game: vm.game, flagMode: flagMode, flipped: vm.game.myStart != (0, 0),
+                              probeMode: probing, onProbe: handleProbe)
         }
         .padding(.horizontal, 12)
         .padding(.top, 8)

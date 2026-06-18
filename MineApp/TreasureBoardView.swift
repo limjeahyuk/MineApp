@@ -9,6 +9,9 @@ struct TreasureBoardView: View {
     @ObservedObject var game: TreasureModel
     let flagMode: Bool
     var flipped: Bool = false
+    /// 자동깃발 발동 대기 — 켜지면 셀 탭이 onProbe로 간다(모델 좌표).
+    var probeMode: Bool = false
+    var onProbe: ((Int, Int) -> Void)? = nil
 
     @State private var shakeAmount: CGFloat = 0   // 지뢰 밟을 때 보드 흔들기
 
@@ -77,7 +80,9 @@ struct TreasureBoardView: View {
         .frame(width: cell, height: cell)
         .contentShape(Rectangle())
         .onTapGesture {
-            if game.grid[r][c].isRevealed {
+            if probeMode {
+                onProbe?(r, c)                   // 자동깃발 발동: 탭한 숫자칸 주변 지뢰에 깃발
+            } else if game.grid[r][c].isRevealed {
                 game.chord(r, c)                 // 열린 숫자 탭 = 주변 일괄 열기(모드 무관)
             } else if flagMode {
                 game.toggleFlag(r, c)            // 깃발 모드: 닫힌 칸 탭 = 깃발
@@ -86,7 +91,7 @@ struct TreasureBoardView: View {
             }
         }
         .onLongPressGesture(minimumDuration: 0.25) {
-            guard !game.grid[r][c].isRevealed else { return }
+            guard !probeMode, !game.grid[r][c].isRevealed else { return }
             if flagMode { game.tap(r, c) }       // 깃발 모드: 길게 = 열기
             else { game.toggleFlag(r, c) }       // 일반 모드: 길게 = 깃발
         }

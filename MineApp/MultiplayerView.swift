@@ -61,7 +61,7 @@ struct MultiplayerView: View {
             if vm.flow == .racing {
                 AutoFlagDock(tickets: vm.game.autoFlagTickets,
                              isPlaying: vm.game.state == .playing,
-                             difficulty: vm.game.difficulty,
+                             usesEdgeDrawer: vm.game.difficulty == .expert || vm.game.difficulty == .ultimate,
                              probing: $probing,
                              drawerBottomPadding: vm.game.difficulty.prefersLandscape ? 40 : 96)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
