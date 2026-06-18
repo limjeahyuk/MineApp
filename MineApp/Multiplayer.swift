@@ -34,6 +34,7 @@ struct MatchInfo {
     let safeC: Int
     let opponentName: String
     var rule: RaceRule = .speed
+    var isHost = false      // 내가 방을 만든 쪽인지(보물찾기: 호스트=좌상단, 게스트=우하단 출발)
 }
 
 /// 레이서(나/상대)의 진행 상태

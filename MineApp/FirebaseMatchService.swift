@@ -209,7 +209,7 @@ final class FirebaseMatchService: MatchService {
 
         return MatchInfo(seed: UInt64(bitPattern: seed),
                          difficulty: difficulty, safeR: safeR, safeC: safeC,
-                         opponentName: oppName, rule: rule)
+                         opponentName: oppName, rule: rule, isHost: true)
     }
 
     // MARK: - 레이스 동기화

@@ -59,7 +59,14 @@ struct MineAppApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView()
+            Group {
+                // 데모/검증용: 실행 인자로 바로 보물찾기 온라인 랜덤 매칭에 진입(시뮬 2대 시연).
+                if CommandLine.arguments.contains("--treasurerace") {
+                    TreasureMultiplayerView(entry: .quick, onClose: {})
+                } else {
+                    RootView()
+                }
+            }
                 .task {
                     // 실제 Firestore 매칭 통합 테스트 (Firebase 설정 이후 실행)
                     #if canImport(FirebaseFirestore)

@@ -1,34 +1,44 @@
 import SwiftUI
 
 /// 보물찾기 보드 렌더링 — 솔로/멀티 공용.
-/// 탭 가능한 셀 그리드(LazyVGrid) + 프런티어 금색 테두리 + 지뢰 폭발 효과 + 밟을 때 보드 흔들림을
-/// 모두 내부에서 처리한다. 입력은 game의 chord/tap/toggleFlag로 라우팅.
+/// 탭 가능한 셀 그리드(LazyVGrid) + 프런티어 금색 테두리 + 지뢰 폭발 효과 + 밟을 때 보드 흔들림.
+///
+/// `flipped`(멀티 게스트)면 화면을 180° 뒤집어 그린다 → 양쪽 모두 "내 출발점은 좌상단,
+/// 상대는 반대편 먼 모서리에서 다가온다"는 동일한 경험을 갖게 되고, 스크롤 보정이 필요 없다.
 struct TreasureBoardView: View {
     @ObservedObject var game: TreasureModel
     let flagMode: Bool
+    var flipped: Bool = false
 
     @State private var shakeAmount: CGFloat = 0   // 지뢰 밟을 때 보드 흔들기
 
     private let cell: CGFloat = 30
     private let gold = Color(red: 0.95, green: 0.78, blue: 0.30)
+    private let oppColor = Color(red: 0.95, green: 0.45, blue: 0.30)   // 상대가 연 칸(공유 보드)
 
     private var columns: [GridItem] {
         Array(repeating: GridItem(.fixed(cell), spacing: 1), count: game.size)
+    }
+
+    /// 화면 좌표 ↔ 모델 좌표 변환(뒤집힘이면 중심 대칭). 두 번 적용하면 원래대로(대합 함수).
+    private func flip(_ r: Int, _ c: Int) -> (Int, Int) {
+        flipped ? (game.size - 1 - r, game.size - 1 - c) : (r, c)
     }
 
     var body: some View {
         ScrollView([.horizontal, .vertical], showsIndicators: true) {
             LazyVGrid(columns: columns, spacing: 1) {
                 ForEach(0..<(game.size * game.size), id: \.self) { idx in
-                    cellView(idx / game.size, idx % game.size)
+                    cellView(idx / game.size, idx % game.size)   // 화면 좌표
                 }
             }
             .padding(3)
             // 폭발 효과 — 보드 콘텐츠 위에 올려 스크롤과 함께 움직이게 한다.
             .overlay(alignment: .topLeading) {
                 ForEach(game.blasts) { b in
+                    let (dr, dc) = flip(b.r, b.c)
                     TreasureBlast(cell: cell)
-                        .position(blastCenter(b.r, b.c))
+                        .position(blastCenter(dr, dc))
                         .allowsHitTesting(false)
                 }
             }
@@ -42,15 +52,16 @@ struct TreasureBoardView: View {
         }
     }
 
-    /// 셀 (r,c) 중심의 보드 콘텐츠 좌표(셀 30 + 간격 1 + 바깥 패딩 3 기준).
-    private func blastCenter(_ r: Int, _ c: Int) -> CGPoint {
+    /// 화면 셀 (dr,dc) 중심의 보드 콘텐츠 좌표(셀 30 + 간격 1 + 바깥 패딩 3 기준).
+    private func blastCenter(_ dr: Int, _ dc: Int) -> CGPoint {
         let step = cell + 1
-        return CGPoint(x: 3 + CGFloat(c) * step + cell / 2,
-                       y: 3 + CGFloat(r) * step + cell / 2)
+        return CGPoint(x: 3 + CGFloat(dc) * step + cell / 2,
+                       y: 3 + CGFloat(dr) * step + cell / 2)
     }
 
     @ViewBuilder
-    private func cellView(_ r: Int, _ c: Int) -> some View {
+    private func cellView(_ dr: Int, _ dc: Int) -> some View {
+        let (r, c) = flip(dr, dc)               // 화면 → 모델
         let d = game.grid[r][c]
         let frontier = !d.isRevealed && game.isFrontier(r, c)
         ZStack {
@@ -83,7 +94,10 @@ struct TreasureBoardView: View {
 
     private func fillColor(_ d: TreasureModel.TCell) -> Color {
         if d.isRevealed {
-            return d.isTreasure ? gold.opacity(0.32) : Theme.cellRevealed
+            if d.isTreasure { return gold.opacity(0.32) }
+            if d.exploded { return Color.red.opacity(0.30) }
+            // 상대가 연 칸은 상대 색으로 → "상대가 어디까지 왔는지" 한눈에 보인다.
+            return d.owner == .opponent ? oppColor.opacity(0.30) : Theme.cellRevealed
         }
         // 닫힌 보물 칸도 옅은 금색으로 → 가운데 3×3 목표 영역이 보인다.
         return d.isTreasure ? gold.opacity(0.18) : Theme.cellClosedTop
@@ -94,6 +108,8 @@ struct TreasureBoardView: View {
         if d.isRevealed {
             if d.isTreasure {
                 Text("💎").font(.system(size: cell * 0.6))
+            } else if d.exploded {
+                Text("💣").font(.system(size: cell * 0.5))
             } else if d.adjacent > 0 {
                 Text("\(d.adjacent)")
                     .font(.system(size: cell * 0.5, weight: .heavy, design: .rounded))
@@ -130,13 +146,11 @@ private struct TreasureBlast: View {
 
     var body: some View {
         ZStack {
-            // 바깥으로 퍼지는 충격파 링
             Circle()
                 .stroke(Color.orange.opacity(0.9), lineWidth: go ? 1.5 : 7)
                 .frame(width: cell * 2.6, height: cell * 2.6)
                 .scaleEffect(go ? 1.0 : 0.25)
                 .opacity(go ? 0 : 0.9)
-            // 뜨거운 불꽃 코어
             Circle()
                 .fill(RadialGradient(
                     colors: [.white, .yellow, .orange, .red.opacity(0)],

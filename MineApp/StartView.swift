@@ -148,7 +148,7 @@ struct StartView: View {
             TutorialView(onClose: { showTutorial = false })
         }
         .fullScreenCover(isPresented: $showTreasure) {
-            TreasureView(onClose: { showTreasure = false })
+            TreasureContainerView(onClose: { showTreasure = false })
         }
     }
 
