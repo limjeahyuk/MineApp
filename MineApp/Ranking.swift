@@ -28,7 +28,13 @@ final class RankingStore: ObservableObject {
     static let shared = RankingStore()
 
     @Published var nickname: String {
-        didSet { defaults.set(nickname, forKey: Keys.nickname) }
+        didSet {
+            // 복원(클라우드 머지)으로 인한 변경은 "사용자 설정"으로 치지 않는다.
+            guard !isRestoring else { return }
+            defaults.set(nickname, forKey: Keys.nickname)
+            nicknameSetByUser = true
+            backupIfLinked()
+        }
     }
     @Published private(set) var localRecords: [ScoreEntry] = []
 
@@ -38,7 +44,14 @@ final class RankingStore: ObservableObject {
     @Published private(set) var raceDraws: Int = 0
 
     let deviceId: String
+    /// 사용자가 닉네임을 직접 정했는지(머지 시 로컬 우선 판단용). 복원 중 변경은 제외.
+    private(set) var nicknameSetByUser = false
+    /// 마지막으로 클라우드에 백업한 기기의 deviceId(전적 머지 정책 키).
+    private var lastSyncedDeviceId = ""
+    /// 클라우드 복원으로 프로퍼티를 갱신하는 동안 true(닉네임 didSet 가드).
+    private var isRestoring = false
     private let online = RankingService()
+    private let backup = UserBackupService()
     private let defaults = UserDefaults.standard
 
     private enum Keys {
@@ -48,6 +61,8 @@ final class RankingStore: ObservableObject {
         static let wins     = "ranking.raceWins"
         static let losses   = "ranking.raceLosses"
         static let draws    = "ranking.raceDraws"
+        static let nicknameSetByUser  = "ranking.nicknameSetByUser"
+        static let lastSyncedDeviceId = "ranking.lastSyncedDeviceId"
     }
 
     private init() {
@@ -67,6 +82,8 @@ final class RankingStore: ObservableObject {
         raceWins   = defaults.integer(forKey: Keys.wins)
         raceLosses = defaults.integer(forKey: Keys.losses)
         raceDraws  = defaults.integer(forKey: Keys.draws)
+        nicknameSetByUser  = defaults.bool(forKey: Keys.nicknameSetByUser)
+        lastSyncedDeviceId = defaults.string(forKey: Keys.lastSyncedDeviceId) ?? ""
     }
 
     // MARK: - 대전 전적
@@ -88,6 +105,7 @@ final class RankingStore: ObservableObject {
         case .lose: raceLosses += 1; defaults.set(raceLosses, forKey: Keys.losses)
         case .draw: raceDraws += 1;  defaults.set(raceDraws, forKey: Keys.draws)
         }
+        backupIfLinked()
     }
 
     // MARK: - 조회
@@ -122,6 +140,7 @@ final class RankingStore: ObservableObject {
         localRecords.append(entry)
         trim()
         persist()
+        backupIfLinked()
         if isBest { online.submitBest(entry) }   // 신기록만 온라인 반영(쓰기 절약 + 1인 1행 유지)
         return isBest
     }
@@ -139,6 +158,94 @@ final class RankingStore: ObservableObject {
         guard !list.isEmpty else { return nil }
         let faster = list.filter { $0.deviceId != deviceId && $0.timeSec < myBest }.count
         return faster + 1
+    }
+
+    // MARK: - 클라우드 백업/복원 (Apple 연동 시)
+
+    /// 연동돼 있으면 현재 로컬 상태를 클라우드에 백업한다(기록·닉네임 변경 훅에서 호출).
+    private func backupIfLinked() {
+        #if canImport(FirebaseAuth)
+        guard let user = Auth.auth().currentUser,
+              user.providerData.contains(where: { $0.providerID == "apple.com" }) else { return }
+        let uid = user.uid
+        Task { await backupToCloud(uid: uid) }
+        #endif
+    }
+
+    /// 로컬 "내 정보"(닉네임·기록·전적)를 users/{uid}에 백업한다.
+    func backupToCloud(uid: String) async {
+        lastSyncedDeviceId = deviceId
+        defaults.set(deviceId, forKey: Keys.lastSyncedDeviceId)
+        let snapshot = UserBackupData(
+            nickname: nickname,
+            nicknameSetByUser: nicknameSetByUser,
+            records: localRecords,
+            raceWins: raceWins, raceLosses: raceLosses, raceDraws: raceDraws,
+            lastSyncedDeviceId: deviceId)
+        await backup.save(uid: uid, data: snapshot)
+    }
+
+    /// Apple 연동/계정 전환 직후 — 클라우드와 로컬을 머지하고 최신본을 다시 백업한다.
+    /// - suggestedName: Apple이 최초 1회 제공한 이름(닉네임이 자동 생성명일 때만 1회 반영).
+    func syncAfterLink(uid: String, suggestedName: String?) async {
+        if let remote = await backup.load(uid: uid) {
+            merge(remote)
+        }
+        if let suggestedName, !nicknameSetByUser {
+            applyNicknameFromApple(suggestedName)
+        }
+        await backupToCloud(uid: uid)
+    }
+
+    /// 클라우드 백업을 로컬과 머지한다(어느 기록도 잃지 않는 방향).
+    private func merge(_ remote: UserBackupData) {
+        isRestoring = true
+        defer { isRestoring = false }
+
+        // 기록: 로컬 ∪ 클라우드 합집합 — (난이도,시간,날짜초)로 중복 제거
+        var seen = Set<String>()
+        func dedupKey(_ e: ScoreEntry) -> String {
+            "\(e.difficulty)|\(e.timeSec)|\(Int(e.date.timeIntervalSince1970))"
+        }
+        var union: [ScoreEntry] = []
+        for e in localRecords + remote.records where seen.insert(dedupKey(e)).inserted {
+            union.append(e)
+        }
+        localRecords = union
+        trim()
+        persist()
+
+        // 전적: 같은 기기 재로그인이면 max(2배 방지), 다른 기기면 합산
+        if remote.lastSyncedDeviceId == deviceId {
+            raceWins   = max(raceWins, remote.raceWins)
+            raceLosses = max(raceLosses, remote.raceLosses)
+            raceDraws  = max(raceDraws, remote.raceDraws)
+        } else {
+            raceWins   += remote.raceWins
+            raceLosses += remote.raceLosses
+            raceDraws  += remote.raceDraws
+        }
+        defaults.set(raceWins, forKey: Keys.wins)
+        defaults.set(raceLosses, forKey: Keys.losses)
+        defaults.set(raceDraws, forKey: Keys.draws)
+
+        // 닉네임: 로컬을 사용자가 정했으면 유지, 아니면 클라우드의 사용자 설정명 채택
+        if !nicknameSetByUser, remote.nicknameSetByUser, !remote.nickname.isEmpty {
+            nickname = remote.nickname            // didSet은 isRestoring으로 가드됨
+            nicknameSetByUser = true
+            defaults.set(true, forKey: Keys.nicknameSetByUser)
+            defaults.set(nickname, forKey: Keys.nickname)
+        }
+    }
+
+    /// Apple 이름을 닉네임으로 1회 반영(사용자가 아직 직접 정하지 않았을 때만).
+    private func applyNicknameFromApple(_ name: String) {
+        isRestoring = true
+        nickname = String(name.prefix(16))        // didSet 가드 중 — 아래에서 수동 persist
+        isRestoring = false
+        nicknameSetByUser = true
+        defaults.set(true, forKey: Keys.nicknameSetByUser)
+        defaults.set(nickname, forKey: Keys.nickname)
     }
 
     // MARK: - 내부
@@ -229,4 +336,86 @@ final class RankingService {
     func submitBest(_ e: ScoreEntry) {}
     func top(difficulty d: Difficulty, limit: Int) async throws -> [ScoreEntry] { [] }
     #endif
+}
+
+// MARK: - 내 정보 클라우드 백업
+
+/// users/{uid}에 저장하는 "내 정보" 백업 페이로드.
+struct UserBackupData {
+    var nickname: String
+    var nicknameSetByUser: Bool
+    var records: [ScoreEntry]
+    var raceWins: Int
+    var raceLosses: Int
+    var raceDraws: Int
+    var lastSyncedDeviceId: String
+}
+
+/// Apple 연동 사용자의 "내 정보" 백업/복원(Firestore `users/{uid}`).
+/// scores와 동일한 명명 DB를 쓰며, Firebase SDK가 없으면 전부 no-op.
+@MainActor
+final class UserBackupService {
+    #if canImport(FirebaseFirestore)
+    private let db = Firestore.firestore(database: "mineappdatabase")
+    private let collection = "users"
+    private static let schemaVersion = 1
+    #endif
+
+    /// 로컬 스냅샷을 users/{uid}에 병합 저장한다.
+    func save(uid: String, data: UserBackupData) async {
+        #if canImport(FirebaseFirestore)
+        let records: [[String: Any]] = data.records.map {
+            ["id": $0.id, "name": $0.name, "difficulty": $0.difficulty,
+             "timeSec": $0.timeSec, "date": $0.date.timeIntervalSince1970]
+        }
+        do {
+            try await db.collection(collection).document(uid).setData([
+                "nickname": data.nickname,
+                "nicknameSetByUser": data.nicknameSetByUser,
+                "records": records,
+                "raceWins": data.raceWins,
+                "raceLosses": data.raceLosses,
+                "raceDraws": data.raceDraws,
+                "lastSyncedDeviceId": data.lastSyncedDeviceId,
+                "schemaVersion": Self.schemaVersion,
+                "updatedAt": FieldValue.serverTimestamp()
+            ], merge: true)
+        } catch {
+            print("내 정보 백업 실패(\(uid)): \(error)")
+        }
+        #endif
+    }
+
+    /// users/{uid}를 읽어 백업 데이터로 만든다. 문서가 없거나 오류면 nil.
+    func load(uid: String) async -> UserBackupData? {
+        #if canImport(FirebaseFirestore)
+        do {
+            let snap = try await db.collection(collection).document(uid).getDocument()
+            guard snap.exists, let d = snap.data() else { return nil }
+            let rawRecords = d["records"] as? [[String: Any]] ?? []
+            let records: [ScoreEntry] = rawRecords.compactMap { r in
+                guard let name = r["name"] as? String,
+                      let difficulty = r["difficulty"] as? String,
+                      let timeSec = (r["timeSec"] as? NSNumber)?.intValue else { return nil }
+                let id = r["id"] as? String ?? UUID().uuidString
+                let date = Date(timeIntervalSince1970: (r["date"] as? NSNumber)?.doubleValue ?? 0)
+                return ScoreEntry(id: id, name: name, difficulty: difficulty,
+                                  timeSec: timeSec, date: date, deviceId: "")
+            }
+            return UserBackupData(
+                nickname: d["nickname"] as? String ?? "",
+                nicknameSetByUser: d["nicknameSetByUser"] as? Bool ?? false,
+                records: records,
+                raceWins: (d["raceWins"] as? NSNumber)?.intValue ?? 0,
+                raceLosses: (d["raceLosses"] as? NSNumber)?.intValue ?? 0,
+                raceDraws: (d["raceDraws"] as? NSNumber)?.intValue ?? 0,
+                lastSyncedDeviceId: d["lastSyncedDeviceId"] as? String ?? "")
+        } catch {
+            print("내 정보 복원 읽기 실패(\(uid)): \(error)")
+            return nil
+        }
+        #else
+        return nil
+        #endif
+    }
 }

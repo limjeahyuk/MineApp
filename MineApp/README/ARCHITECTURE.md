@@ -9,14 +9,18 @@
 
 ```
 RootView (StartView.swift)
- ├─ 홈 화면 없음(launch == nil) → StartView : 난이도/모드/규칙 선택
+ ├─ 홈 화면 없음(launch == nil) → StartView : 게임/난이도/모드/규칙 선택
  └─ launch 선택됨 → 게임 화면 분기 (GameLaunch enum)
-      ├─ .solo        → ContentView          (혼자)
-      ├─ .quickRace   → MultiplayerView(.quick)  (자동 대기열, 규칙 선택)
-      ├─ .bot         → MultiplayerView(.bot)    (오프라인 봇)
-      ├─ .hostRoom    → MultiplayerView(.host)   (방 만들기)
-      └─ .joinRoom    → MultiplayerView(.join)   (코드로 참가)
+      ├─ .solo            → ContentView               (지뢰찾기 혼자)
+      ├─ .quickRace       → MultiplayerView(.quick)   (자동 대기열, 규칙 선택)
+      ├─ .bot             → MultiplayerView(.bot)     (오프라인 봇)
+      ├─ .hostRoom        → MultiplayerView(.host)    (방 만들기)
+      ├─ .joinRoom        → MultiplayerView(.join)    (코드로 참가)
+      ├─ .treasureSolo    → TreasureView              (보물찾기 혼자 연습)
+      └─ .treasureOnline  → TreasureMultiplayerView   (보물찾기 온라인: 랜덤·방·코드)
 ```
+
+> 보물찾기도 **멀티 메뉴 안**에 통합됨 — 홈에는 솔로/멀티 두 카드만 두고, 멀티 시트에서 게임(지뢰찾기·보물찾기)을 먼저 고른다.
 
 - **싱글**과 **멀티**는 같은 `GameModel`(게임 규칙 엔진)을 공유한다.
 - 멀티는 그 위에 `RaceViewModel` + `MatchService`(매칭/동기화)를 얹는다.
@@ -94,7 +98,7 @@ RootView (StartView.swift)
 
 ## 4. 화면 / 입력
 
-- **`StartView.swift`** — 홈. `RootView`가 `GameLaunch`로 화면 전환. **솔로 / 멀티** 두 카드 + 아이콘 행(랭킹·내정보·환경설정). 솔로 → 난이도 선택 시트(`DifficultyPicker`), 멀티 → `MultiMenuSheet`(레이스·봇·친구) → 난이도·규칙 선택 시트. 멀티 레이스·봇·방 만들기 모두 스피드/지뢰 대결 규칙을 고른다. `ProfileView`(내 정보) / `SettingsView`(닉네임·햅틱) 시트 포함.
+- **`StartView.swift`** — 홈. `RootView`가 `GameLaunch`로 화면 전환. **솔로 / 멀티** 두 카드 + 아이콘 행(가이드·랭킹·내정보·환경설정). 솔로 → 난이도 선택 시트(`DifficultyPicker`). 멀티 → `MultiMenuSheet`: 맨 위 **게임 스위처(지뢰찾기/보물찾기)** 로 게임을 고르고 그 게임의 대전 방식을 선택한다. 지뢰찾기는 종류(스피드/지뢰 대결/합동)·난이도 + 레이스·봇·방 만들기·코드 참가, 보물찾기는 온라인 랜덤·방 만들기·코드 참가 + 혼자 연습. `ProfileView`(내 정보) / `SettingsView`(닉네임·테마·햅틱) 시트 포함.
 - **`ContentView.swift`** — 싱글/오프라인 판코드 게임 화면. 반응형 보드(화면 너비에 맞춰 칸 크기 조절, 큰 판은 스크롤), 좌상단 홈 버튼, 대전 모드일 때만 판 코드 패널.
 - **`BoardView.swift`** — 그리드 레이아웃.
 - **`CellView.swift`** — 한 칸. 탭=열기, 롱프레스=깃발. 숫자 색상·지뢰·깃발·오답(❌) 렌더.

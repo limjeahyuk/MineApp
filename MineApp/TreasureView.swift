@@ -64,7 +64,7 @@ struct TreasureView: View {
                 Text("💎 보물찾기")
                     .font(.system(size: 17, weight: .heavy, design: .rounded))
                     .foregroundColor(Theme.text)
-                Text("프로토타입")
+                Text("혼자 연습")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundColor(Theme.textTertiary)
             }
