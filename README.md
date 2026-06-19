@@ -63,6 +63,43 @@ SwiftUI로 만든 **iOS(iPhone/iPad) 지뢰찾기(Minesweeper)** 앱. 전체 다
 
 ---
 
+## 계정 연동 & 데이터 동기화
+
+기본은 **익명 로그인**이라 설치하면 바로 플레이할 수 있다. 단 익명 상태의 기록은 **그 기기에만** 저장되므로 기기를 바꾸거나 앱을 지우면 사라진다. **"내 정보 → 계정 연동"**에서 Apple 또는 Google로 로그인하면 데이터가 클라우드(`users/{uid}`)에 백업되어 **다른 기기에서도 복구**된다.
+
+### 지원 로그인
+- **Sign in with Apple** (`AppleAuthService`) · **Google 로그인** (`GoogleAuthService`, GoogleSignIn SDK)
+- 익명 계정을 그대로 **승격(link)**하거나, 이미 그 계정이 있으면 **전환(signIn)**. 공통 흐름은 `AccountAuth.swift`의 `firebaseLinkOrSignIn`.
+
+### 보호되는 데이터
+| 보호됨 (`users/{uid}`에 백업) | 보호 안 됨 (기기 전용) |
+|------------------------------|------------------------|
+| 닉네임 | 진동·화면 테마 설정 |
+| 난이도별 솔로 기록(시간·횟수) | 진행 중인 게임 상태 |
+| 대전 전적(승/패/무) | 멀티 매치(일회용) |
+|  | 온라인 랭킹 `scores` (deviceId 기준, 별도) |
+
+### 병합 정책 — 어느 쪽도 버리지 않음
+같은 계정으로 여러 기기에서 로그인하면 데이터를 **덮어쓰지 않고 합친다** (`RankingStore.merge`):
+- **기록**: 합집합(중복 제거) → 양쪽 모두 유지
+- **전적**: 다른 기기면 합산, 같은 기기 재로그인이면 `max`(2배 방지)
+- **닉네임**: 직접 설정한 쪽 우선
+
+### 설정 (콘솔/Xcode)
+- Firebase Console ▸ Authentication ▸ **Apple / Google provider 활성화**
+- Firestore 규칙(`mineappdatabase`)에 본인만 접근:
+  ```
+  match /users/{uid} {
+    allow read, write: if request.auth != null && request.auth.uid == uid;
+  }
+  ```
+- **Apple**: Xcode "Sign in with Apple" capability (실기기 빌드 시 App ID에 자동 등록)
+- **Google**: `GoogleService-Info.plist`에 `CLIENT_ID` + 루트 `Info.plist`에 URL scheme(`REVERSED_CLIENT_ID`)
+
+> 관련 파일: `AppleAuthService` · `GoogleAuthService` · `AccountAuth` · `Ranking.swift`(`UserBackupService` 백업/복원) · `StartView.swift`(ProfileView 연동 UI)
+
+---
+
 ## 조작법
 
 | 동작 | 방법 |
