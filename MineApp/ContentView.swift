@@ -22,6 +22,7 @@ struct ContentView: View {
     @State private var rankLoading = false    // 등수 조회 중
     @State private var showCodeSheet = false // 판 코드(시드) 시트
     @State private var pendingResume: SoloSnapshot? = nil  // 이어하기 제안 대기(앱 종료 후 복원)
+    @State private var coinToast: String? = nil   // 황금지뢰 발견 등 코인 획득 시 잠깐 뜨는 안내
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.verticalSizeClass) private var verticalSizeClass   // 가로면 .compact
 
@@ -35,6 +36,17 @@ struct ContentView: View {
     private func startNewBoard() {
         flagMode = false
         game.newGame()
+    }
+
+    /// 상단에 뜨는 코인 획득 안내 캡슐.
+    private func coinToastView(_ msg: String) -> some View {
+        Text(msg)
+            .font(.system(size: 14, weight: .bold))
+            .foregroundColor(.white)
+            .padding(.horizontal, 18).padding(.vertical, 11)
+            .background(Capsule().fill(Color.black.opacity(0.82)))
+            .padding(.top, 8)
+            .transition(.move(edge: .top).combined(with: .opacity))
     }
 
     private let contentMaxWidth: CGFloat = 460
@@ -67,6 +79,11 @@ struct ContentView: View {
                 if showWinPopup { winPopup }
                 if pendingResume != nil { resumePopup }
             }
+            // 황금지뢰 발견 등 코인 획득 안내 — 상단에 잠깐 떴다 사라진다.
+            .overlay(alignment: .top) {
+                if let coinToast { coinToastView(coinToast) }
+            }
+            .animation(.spring(response: 0.35, dampingFraction: 0.8), value: coinToast)
             .sheet(isPresented: $showCodeSheet) {
                 BoardCodeSheet(
                     code: game.boardCode,
@@ -116,8 +133,23 @@ struct ContentView: View {
                 didStart = true
                 game.onSoloWin = { [weak game] diff, time in
                     let isBest = RankingStore.shared.recordSolo(difficulty: diff, timeSec: time)
+                    RankingStore.shared.awardClearReward(diff)   // 솔로 클리어 코인 보상
                     game?.soloWinResult = .init(difficulty: diff, timeSec: time, isBest: isBest)
                 }
+                // 황금지뢰를 깃발로 발견하면 코인을 지급하고 상단에 잠깐 안내한다.
+                // self/ game을 잡지 않으려고 토스트 바인딩만 캡처한다(StateObject 순환 방지).
+                game.onGoldenMineFound = { [coinToast = $coinToast] in
+                    RankingStore.shared.awardGoldenMine()
+                    Haptics.notify(.success)
+                    let msg = "💰 황금지뢰 발견! +\(RankingStore.goldenMineReward) 코인"
+                    coinToast.wrappedValue = msg
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
+                        if coinToast.wrappedValue == msg { coinToast.wrappedValue = nil }
+                    }
+                }
+                // 자동깃발: 보유 인벤토리에서 채우고, 쓸 때마다 인벤토리에서 영구 차감한다.
+                game.autoFlagSupplier = { RankingStore.shared.ownedFlags }
+                game.onConsumeAutoFlag = { _ = RankingStore.shared.consumeFlag() }
                 // 저장된 진행 판이 있으면 자동 시작하지 않고 이어/새로 선택을 받는다.
                 if let snap = SoloResumeStore.load() {
                     pendingResume = snap
@@ -413,7 +445,8 @@ struct ContentView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("자동깃발")
                         .font(.system(size: dense ? 11 : 13, weight: .bold))
-                    Text(probing ? "숫자칸 선택" : "남은 \(game.autoFlagTickets)개")
+                    Text(probing ? "숫자칸 선택"
+                                 : (game.autoFlagTickets > 0 ? "남은 \(game.autoFlagTickets)개" : "상점에서 충전"))
                         .font(.system(size: dense ? 9 : 11, weight: .medium))
                         .opacity(0.85)
                 }

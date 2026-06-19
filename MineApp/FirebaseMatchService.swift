@@ -27,6 +27,8 @@ final class FirebaseMatchService: MatchService {
     var onRoomCode: ((String) -> Void)?
     var onRemoteBoard: ((SharedBoardState) -> Void)?
     var onOpponentLeft: (() -> Void)?
+    var onPing: ((Int) -> Void)?
+    var onFlagPenalty: (() -> Void)?
 
     // 콘솔에서 만든 데이터베이스 ID가 "(default)"가 아니라 "mineappdatabase"이므로 명시한다.
     private let db = Firestore.firestore(database: "mineappdatabase")
@@ -43,6 +45,9 @@ final class FirebaseMatchService: MatchService {
     // 공유 보드 전용 RTDB 노드: boards/<matchId>
     private var boardRef: DatabaseReference?
     private var boardHandle: DatabaseHandle?
+    // 협동 이벤트(확성기 핑·깃발 페널티) 노드: boards/<matchId>/events (childAdded 구독)
+    private var eventsRef: DatabaseReference?
+    private var eventsHandle: DatabaseHandle?
     #endif
 
     /// 게임 종류 구분자 — 같은 종류끼리만 매칭한다(미니스위퍼="mine", 보물찾기="treasure").
@@ -248,6 +253,7 @@ final class FirebaseMatchService: MatchService {
 
         #if canImport(FirebaseDatabase)
         observeBoardRTDB()
+        observeEventsRTDB()
         #endif
     }
 
@@ -301,6 +307,25 @@ final class FirebaseMatchService: MatchService {
             onBoard(board)
         }
     }
+
+    /// 협동 이벤트 노드(childAdded)를 구독해 파트너의 확성기 핑/깃발 페널티를 받는다.
+    /// childAdded는 붙는 순간 기존 자식도 한 번씩 주지만, from!=myId 필터로 내 이벤트는 무시한다.
+    private func observeEventsRTDB() {
+        guard let node = boardNode?.child("events") else { return }
+        eventsRef = node
+        if let h = eventsHandle { node.removeObserver(withHandle: h) }
+        eventsHandle = node.observe(.childAdded) { [weak self] snap in
+            guard let self,
+                  let dict = snap.value as? [String: Any],
+                  let from = dict["from"] as? String, from != self.myId,
+                  let type = dict["type"] as? String else { return }
+            switch type {
+            case "ping":    if let idx = (dict["idx"] as? NSNumber)?.intValue { self.onPing?(idx) }
+            case "penalty": self.onFlagPenalty?()
+            default:        break
+            }
+        }
+    }
     #endif
 
     func report(progress: Double, phase: RacerPhase, elapsed: Int, score: Int) {
@@ -344,6 +369,22 @@ final class FirebaseMatchService: MatchService {
         #endif
     }
 
+    /// 협동: 내가 도달한 확성기 위치(셀 인덱스)를 이벤트 노드에 push(파트너가 화살표로 받음).
+    func pushPing(_ index: Int) {
+        #if canImport(FirebaseDatabase)
+        guard let node = boardNode?.child("events") else { return }
+        node.childByAutoId().setValue(["from": myId, "type": "ping", "idx": index])
+        #endif
+    }
+
+    /// 협동: 내가 지뢰를 밟았음을 이벤트 노드에 push(파트너가 받아 깃발 1개를 떨어뜨림).
+    func pushFlagPenalty() {
+        #if canImport(FirebaseDatabase)
+        guard let node = boardNode?.child("events") else { return }
+        node.childByAutoId().setValue(["from": myId, "type": "penalty"])
+        #endif
+    }
+
     func leave() {
         listener?.remove(); listener = nil
         let ref = matchRef
@@ -354,10 +395,12 @@ final class FirebaseMatchService: MatchService {
 
         #if canImport(FirebaseDatabase)
         if let node = boardRef, let h = boardHandle { node.removeObserver(withHandle: h) }
+        if let node = eventsRef, let h = eventsHandle { node.removeObserver(withHandle: h) }
         if isLast, let id = ref?.documentID {
             Database.database().reference().child("boards").child(id).removeValue()
         }
         boardHandle = nil; boardRef = nil
+        eventsHandle = nil; eventsRef = nil
         #endif
 
         if let ref {

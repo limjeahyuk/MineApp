@@ -14,6 +14,9 @@ struct CellView: View {
     /// 글자/이모지 크기는 셀의 짧은 변 기준으로 스케일
     private var unit: CGFloat { min(cellSize.width, cellSize.height) }
 
+    /// 황금지뢰 깃발 색(금색).
+    private let goldFlag = Color(red: 0.95, green: 0.74, blue: 0.18)
+
     var body: some View {
         ZStack {
             background
@@ -81,12 +84,19 @@ struct CellView: View {
                 Image(systemName: "flag.fill")
                     .font(.system(size: unit * 0.5, weight: .black))
                     .foregroundColor(flagColor(owner))
+            } else if cell.isGolden {
+                // 황금지뢰를 깃발로 발견 — 금색 깃발로 '보물' 느낌을 준다
+                Image(systemName: "flag.fill")
+                    .font(.system(size: unit * 0.5, weight: .black))
+                    .foregroundColor(goldFlag)
+                    .shadow(color: goldFlag.opacity(0.7), radius: unit * 0.06)
             } else {
                 Text("🚩").font(.system(size: unit * 0.5))
             }
         } else if cell.isRevealed {
             if cell.isMine {
-                Text("💣").font(.system(size: unit * 0.52))
+                // 황금지뢰가 게임오버로 드러나면 보물(💰)로 구분된다.
+                Text(cell.isGolden ? "💰" : "💣").font(.system(size: unit * 0.52))
             } else if cell.adjacent > 0 {
                 Text("\(cell.adjacent)")
                     .font(.system(size: unit * 0.58, weight: .heavy, design: .rounded))

@@ -1,0 +1,222 @@
+import SwiftUI
+
+/// "너에게 닿기를" 보드 — 안개(fog) 렌더링.
+/// 내가 연 칸 기준 거리(fogRadius) 안만 보이고, 그 밖은 구름으로 가린다.
+/// 상대가 연 칸/깃발이 내 안개 안에 들어오면 보여서 "근처에 누가 왔다"를 알아챌 수 있다.
+///
+/// 시작점이 랜덤이라 보물찾기처럼 뒤집지 않고, 처음에 내 시작점이 화면 중앙에 오도록 스크롤한다.
+struct TouchBoardView: View {
+    @ObservedObject var game: TouchModel
+    let flagMode: Bool
+    /// 파트너가 울린 확성기 — 방향 화살표로 표시(없으면 비어 있음).
+    var pings: [TouchRaceViewModel.Ping] = []
+    /// 자동깃발 발동 대기 — 켜지면 보이는 숫자칸 탭이 onProbe로 간다(모델 좌표).
+    var probeMode: Bool = false
+    var onProbe: ((Int, Int) -> Void)? = nil
+
+    @State private var shakeAmount: CGFloat = 0
+    @State private var didCenter = false
+
+    private let cell: CGFloat = 30
+    private let gold = Color(red: 0.95, green: 0.78, blue: 0.30)
+    private let oppColor = Color(red: 0.95, green: 0.45, blue: 0.30)
+    private let fogColor = Color(red: 0.58, green: 0.63, blue: 0.72)
+
+    private var columns: [GridItem] {
+        Array(repeating: GridItem(.fixed(cell), spacing: 1), count: game.size)
+    }
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView([.horizontal, .vertical], showsIndicators: true) {
+                LazyVGrid(columns: columns, spacing: 1) {
+                    ForEach(0..<(game.size * game.size), id: \.self) { idx in
+                        cellView(idx / game.size, idx % game.size).id(idx)
+                    }
+                }
+                .padding(3)
+                // 폭발 효과 — 보드 콘텐츠 위에 올려 스크롤과 함께 움직이게 한다.
+                .overlay(alignment: .topLeading) {
+                    ForEach(game.blasts) { b in
+                        TouchBlast(cell: cell)
+                            .position(cellCenter(b.r, b.c))
+                            .allowsHitTesting(false)
+                    }
+                }
+            }
+            .onAppear {
+                // 내 시작점(열려 있는 곳)이 화면 중앙에 오도록 스크롤한다.
+                // 80×80 LazyVGrid는 첫 레이아웃 직후 먼 셀로의 scrollTo가 한 번에 안 먹을 수 있어,
+                // 짧은 간격으로 몇 번 재시도해 확실히 시작 지점으로 보낸다(이미 맞으면 무동작).
+                guard !didCenter else { return }
+                didCenter = true
+                let idx = game.myStart.0 * game.size + game.myStart.1
+                for delay in [0.0, 0.2, 0.5] {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                        proxy.scrollTo(idx, anchor: .center)
+                    }
+                }
+            }
+        }
+        .background(RoundedRectangle(cornerRadius: 12).fill(Theme.boardFrame))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .overlay(alignment: .top) { pingBanner }
+        .modifier(TouchShake(animatableData: shakeAmount))
+        .onChange(of: game.minesHit) { _, _ in
+            withAnimation(.linear(duration: 0.4)) { shakeAmount += 1 }
+        }
+    }
+
+    private func cellCenter(_ r: Int, _ c: Int) -> CGPoint {
+        let step = cell + 1
+        return CGPoint(x: 3 + CGFloat(c) * step + cell / 2,
+                       y: 3 + CGFloat(r) * step + cell / 2)
+    }
+
+    @ViewBuilder
+    private func cellView(_ r: Int, _ c: Int) -> some View {
+        let d = game.grid[r][c]
+        let vis = game.isVisible(r, c)
+        let frontier = vis && !d.isRevealed && game.isFrontier(r, c)
+        ZStack {
+            RoundedRectangle(cornerRadius: 3)
+                .fill(vis ? fillColor(d) : fogColor)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 3)
+                        .stroke(frontier ? gold.opacity(0.9) : Color.clear,
+                                lineWidth: frontier ? 1.6 : 0)
+                )
+            if vis { cellLabel(d) }
+        }
+        .frame(width: cell, height: cell)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            guard vis else { return }            // 구름 너머는 만질 수 없다
+            if probeMode { onProbe?(r, c) }      // 자동깃발 발동: 보이는 숫자칸 주변 지뢰에 깃발
+            else if d.isRevealed { game.chord(r, c) }
+            else if flagMode { game.toggleFlag(r, c) }
+            else { game.tap(r, c) }
+        }
+        .onLongPressGesture(minimumDuration: 0.25) {
+            guard vis, !probeMode, !d.isRevealed else { return }
+            if flagMode { game.tap(r, c) } else { game.toggleFlag(r, c) }
+        }
+    }
+
+    private func fillColor(_ d: TouchModel.TCell) -> Color {
+        if d.isRevealed {
+            if d.exploded { return Color.red.opacity(0.30) }
+            if d.isMegaphone { return gold.opacity(0.30) }
+            // 상대가 연 칸은 상대 색으로 → 안개 안에서 보이면 "근처에 왔다"는 신호.
+            return d.owner == .opponent ? oppColor.opacity(0.32) : Theme.cellRevealed
+        }
+        return Theme.cellClosedTop
+    }
+
+    @ViewBuilder
+    private func cellLabel(_ d: TouchModel.TCell) -> some View {
+        if d.isRevealed {
+            if d.exploded {
+                Text("💣").font(.system(size: cell * 0.5))
+            } else if d.isMegaphone {
+                Text("📣").font(.system(size: cell * 0.55))
+            } else if d.adjacent > 0 {
+                Text("\(d.adjacent)")
+                    .font(.system(size: cell * 0.5, weight: .heavy, design: .rounded))
+                    .foregroundColor(numberColor(d.adjacent))
+            }
+        } else if d.isFlagged {
+            Text("🚩").font(.system(size: cell * 0.5))                 // 내 깃발
+        } else if d.oppFlagged {
+            Image(systemName: "flag.fill")                             // 상대 깃발 — 다른 색 신호
+                .font(.system(size: cell * 0.46))
+                .foregroundColor(oppColor)
+        }
+    }
+
+    // MARK: 확성기 방향 화살표
+
+    @ViewBuilder
+    private var pingBanner: some View {
+        if !pings.isEmpty {
+            VStack(spacing: 6) {
+                ForEach(pings) { p in
+                    HStack(spacing: 8) {
+                        Image(systemName: "location.north.fill")
+                            .font(.system(size: 15, weight: .bold))
+                            .rotationEffect(.radians(heading(to: p)))
+                        Text("📣 파트너가 이쪽에서 울렸어요")
+                            .font(.system(size: 13, weight: .bold))
+                    }
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(Capsule().fill(gold.opacity(0.92)))
+                }
+            }
+            .padding(.top, 10)
+            .allowsHitTesting(false)
+            .transition(.move(edge: .top).combined(with: .opacity))
+        }
+    }
+
+    /// 내 시작점에서 확성기 쪽을 향하는 각도(화면 위=0, 시계방향).
+    private func heading(to p: TouchRaceViewModel.Ping) -> Double {
+        let dr = Double(p.r - game.myStart.0)
+        let dc = Double(p.c - game.myStart.1)
+        return atan2(dc, -dr)
+    }
+
+    /// CellView/보물찾기와 동일한 숫자 색(라이트/다크 적응형).
+    private func numberColor(_ n: Int) -> Color {
+        switch n {
+        case 1: return Theme.rgb(dark: (0.40, 0.70, 1.00), light: (0.10, 0.20, 0.85))
+        case 2: return Theme.rgb(dark: (0.40, 0.85, 0.45), light: (0.10, 0.50, 0.12))
+        case 3: return Theme.rgb(dark: (1.00, 0.45, 0.45), light: (0.80, 0.05, 0.05))
+        case 4: return Theme.rgb(dark: (0.70, 0.58, 1.00), light: (0.30, 0.10, 0.55))
+        case 5: return Theme.rgb(dark: (1.00, 0.72, 0.32), light: (0.55, 0.20, 0.05))
+        case 6: return Theme.rgb(dark: (0.35, 0.85, 0.85), light: (0.05, 0.45, 0.50))
+        case 7: return Theme.text
+        default: return Theme.textSecondary
+        }
+    }
+}
+
+/// 지뢰를 밟았을 때의 폭발 연출(보물찾기와 동일한 결).
+private struct TouchBlast: View {
+    let cell: CGFloat
+    @State private var go = false
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .stroke(Color.orange.opacity(0.9), lineWidth: go ? 1.5 : 7)
+                .frame(width: cell * 2.6, height: cell * 2.6)
+                .scaleEffect(go ? 1.0 : 0.25)
+                .opacity(go ? 0 : 0.9)
+            Circle()
+                .fill(RadialGradient(
+                    colors: [.white, .yellow, .orange, .red.opacity(0)],
+                    center: .center, startRadius: 0, endRadius: cell * 1.1))
+                .frame(width: cell * 2.0, height: cell * 2.0)
+                .scaleEffect(go ? 1.2 : 0.2)
+                .opacity(go ? 0 : 1)
+            Text("💥")
+                .font(.system(size: cell * 1.1))
+                .scaleEffect(go ? 1.5 : 0.4)
+                .opacity(go ? 0 : 1)
+        }
+        .onAppear { withAnimation(.easeOut(duration: 0.5)) { go = true } }
+    }
+}
+
+/// 좌우로 잠깐 흔들리는 효과(지뢰 밟을 때).
+private struct TouchShake: GeometryEffect {
+    var travel: CGFloat = 7
+    var shakesPerUnit: CGFloat = 3
+    var animatableData: CGFloat
+
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        ProjectionTransform(CGAffineTransform(
+            translationX: travel * sin(animatableData * .pi * shakesPerUnit), y: 0))
+    }
+}

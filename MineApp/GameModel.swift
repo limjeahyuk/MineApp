@@ -86,6 +86,7 @@ struct Cell: Identifiable {
     var exploded = false        // 밟아서 터진 지뢰
     var adjacent = 0            // 주변 지뢰 수
     var flagOwner: FlagOwner?   // 공유 보드에서 이 깃발을 꽂은 사람(없으면 솔로/스피드)
+    var isGolden = false        // 황금지뢰 — 솔로에서만 배치되고, 깃발로 발견하면 코인 보상
 }
 
 /// 게임 진행 상태
@@ -137,6 +138,18 @@ final class GameModel: ObservableObject {
 
     /// 솔로 스피드 클리어 시 호출 — 랭킹 기록용 (난이도, 클리어 시간 초). 레이스에서는 호출되지 않는다.
     var onSoloWin: ((Difficulty, Int) -> Void)?
+
+    /// 황금지뢰를 처음 깃발로 발견했을 때 호출 — 코인 보상용. 솔로에서만 발생한다.
+    var onGoldenMineFound: (() -> Void)?
+
+    /// 새 판 시작 시 자동깃발 보유 수를 가져온다(상점 인벤토리 연결). 플레이어 게임만 주입,
+    /// 봇은 기본 0(봇은 자동깃발을 쓰지 않는다).
+    var autoFlagSupplier: () -> Int = { 0 }
+    /// 자동깃발 1개를 실제로 썼을 때 호출 — 상점 인벤토리에서 영구 차감용.
+    var onConsumeAutoFlag: (() -> Void)?
+
+    /// 이미 보상을 준 황금지뢰 칸(인덱스). 깃발을 껐다 켜도 중복 보상되지 않게 한다. 새 판마다 비운다.
+    private var goldenAwarded: Set<Int> = []
 
     /// 솔로 스피드 클리어 결과(클리어 팝업 트리거용). 새 판을 시작하면 nil로 초기화된다.
     /// 기록되는 클리어(이어하기 안 한 솔로)에서만 채워진다 — 레이스/이어한 판에서는 nil.
@@ -234,7 +247,7 @@ final class GameModel: ObservableObject {
         buildEmptyGrid()        // 지뢰·오픈 없음 — 첫 클릭 때 배치
         minesPlaced = false
         resetReviveState()
-        autoFlagTickets = Self.initialTickets(for: difficulty)   // 새 판 → 자동깃발 충전
+        autoFlagTickets = autoFlagSupplier()   // 새 판 → 보유 자동깃발 인벤토리에서 채운다
         soloWinResult = nil     // 새 판이므로 이전 클리어 결과(팝업)는 지운다
         state = .ready
     }
@@ -243,6 +256,7 @@ final class GameModel: ObservableObject {
     private func resetReviveState() {
         gameOverRevealed.removeAll(keepingCapacity: true)
         reviveExploded.removeAll(keepingCapacity: true)
+        goldenAwarded.removeAll(keepingCapacity: true)
         didContinue = false
     }
 
@@ -292,7 +306,7 @@ final class GameModel: ObservableObject {
         resetReviveState()
         // 지뢰 대결(공유): 시작 안전 영역의 열림도 양쪽이 같은 시드라 동일하다.
         minesPlaced = true
-        autoFlagTickets = Self.initialTickets(for: difficulty)   // 대전·협동도 솔로처럼 자동깃발 지급
+        autoFlagTickets = autoFlagSupplier()   // 대전·협동도 보유 인벤토리에서 채운다(봇은 0)
         state = .playing
         startTimer()
     }
@@ -320,7 +334,8 @@ final class GameModel: ObservableObject {
         guard isSolo, rule == .speed, !shared, state == .playing, let seed else { return nil }
         let cells = grid.flatMap { row in
             row.map { SoloSnapshot.CellData(m: $0.isMine, r: $0.isRevealed,
-                                            f: $0.isFlagged, x: $0.exploded, a: $0.adjacent) }
+                                            f: $0.isFlagged, x: $0.exploded, a: $0.adjacent,
+                                            g: $0.isGolden) }
         }
         return SoloSnapshot(difficulty: difficulty.rawValue, seed: seed,
                             elapsed: elapsed, didContinue: didContinue, cells: cells)
@@ -343,7 +358,7 @@ final class GameModel: ObservableObject {
         minesPlaced = true
         resetReviveState()
         didContinue = s.didContinue   // 부활 쓴 판이면 복원 후 클리어해도 기록 제외 유지
-        autoFlagTickets = Self.initialTickets(for: diff)   // 복원 판은 티켓을 다시 충전(사용량은 저장 안 함)
+        autoFlagTickets = autoFlagSupplier()   // 복원 판도 현재 보유 인벤토리 기준으로 채운다
         soloWinResult = nil
         let c = diff.cols
         grid = (0..<diff.rows).map { row in
@@ -355,7 +370,14 @@ final class GameModel: ObservableObject {
                 cell.isFlagged = d.f
                 cell.exploded = d.x
                 cell.adjacent = d.a
+                cell.isGolden = d.g ?? false
                 return cell
+            }
+        }
+        // 복원 시점에 이미 깃발이 꽂힌 황금지뢰는 '발견 완료'로 간주해 재보상을 막는다.
+        for row in grid {
+            for cell in row where cell.isGolden && cell.isFlagged {
+                goldenAwarded.insert(cell.id)
             }
         }
         state = .playing
@@ -480,19 +502,21 @@ final class GameModel: ObservableObject {
             startTimer()
         }
         grid[r][c].isFlagged.toggle()
+        if grid[r][c].isFlagged { claimGoldenIfNeeded(r, c) }
+    }
+
+    /// 황금지뢰를 깃발로 '발견'했을 때 한 번만 코인 보상 콜백을 부른다(깃발 토글로 중복되지 않게).
+    /// 솔로 보드에만 황금지뢰가 있으므로 공유 보드에서는 자연히 아무 일도 하지 않는다.
+    private func claimGoldenIfNeeded(_ r: Int, _ c: Int) {
+        guard inBounds(r, c) else { return }
+        let cell = grid[r][c]
+        guard cell.isGolden, cell.isMine, cell.isFlagged else { return }
+        let idx = r * cols + c
+        guard goldenAwarded.insert(idx).inserted else { return }   // 이미 보상한 칸이면 무시
+        onGoldenMineFound?()
     }
 
     // MARK: - 자동깃발(아이템)
-
-    /// 난이도별 자동깃발 지급 수(새 판마다 리셋). 판이 클수록(어려울수록) 조금 더 준다.
-    static func initialTickets(for d: Difficulty) -> Int {
-        switch d {
-        case .beginner:     return 1
-        case .intermediate: return 2
-        case .expert:       return 3
-        case .ultimate:     return 3
-        }
-    }
 
     /// 자동깃발: 펼쳐진 숫자 칸을 골라 그 주변의 '진짜 지뢰'에 자동으로 깃발을 꽂는다.
     /// 솔로뿐 아니라 대전·협동(공유 보드)에서도 쓸 수 있다.
@@ -524,10 +548,12 @@ final class GameModel: ObservableObject {
 
         onLocalAction?()
         autoFlagTickets -= 1
-        // 자동깃발은 기본 제공 보조 도구 → 써도 기록/랭킹에 정상 반영(이어하기와 달리 제외하지 않는다).
+        onConsumeAutoFlag?()    // 보유 인벤토리에서도 1개 영구 차감
+        // 자동깃발을 써도 기록/랭킹에는 정상 반영(이어하기와 달리 제외하지 않는다).
 
         for (nr, nc) in toFlag {
             grid[nr][nc].isFlagged = true
+            claimGoldenIfNeeded(nr, nc)                      // 자동깃발로 황금지뢰를 덮어도 발견 보상
             if shared {
                 grid[nr][nc].flagOwner = .me                 // 공유 보드: 내 색으로 차지/표시
                 onPushFlag?(nr * cols + nc, true)            // 상대(또는 봇)에게 동기화
@@ -558,8 +584,18 @@ final class GameModel: ObservableObject {
         var candidates = (0..<(rows * cols)).filter { !forbidden.contains($0) }
         candidates.shuffle(using: &rng)
 
-        for p in candidates.prefix(difficulty.mineCount) {
+        let minePositions = Array(candidates.prefix(difficulty.mineCount))
+        for p in minePositions {
             grid[p / cols][p % cols].isMine = true
+        }
+
+        // 황금지뢰: 솔로에서만, 깐 지뢰 중 1~2개를 무작위로 황금으로 지정한다.
+        // 같은 rng(시드)를 쓰므로 같은 판 코드면 황금 위치도 똑같이 재현된다.
+        if isSolo {
+            let goldenCount = min(minePositions.count, Int.random(in: 1...2, using: &rng))
+            for p in minePositions.shuffled(using: &rng).prefix(goldenCount) {
+                grid[p / cols][p % cols].isGolden = true
+            }
         }
 
         for r in 0..<rows {
@@ -813,6 +849,7 @@ struct SoloSnapshot: Codable {
         var f: Bool   // 깃발
         var x: Bool   // 터짐
         var a: Int    // 주변 지뢰 수
+        var g: Bool?  // 황금지뢰 (구버전 스냅샷엔 없으므로 옵셔널 → nil은 false로 취급)
     }
     let difficulty: String   // Difficulty.rawValue
     let seed: UInt64

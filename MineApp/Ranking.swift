@@ -43,6 +43,31 @@ final class RankingStore: ObservableObject {
     @Published private(set) var raceLosses: Int = 0
     @Published private(set) var raceDraws: Int = 0
 
+    /// "너에게 닿기를"(협동) 최고 기록(초, 짧을수록 좋음). 없으면 nil. UserDefaults + (연동 시) 클라우드 백업.
+    @Published private(set) var touchBest: Int? = nil
+
+    /// 상점 화폐(코인). 광고 보상·구매로 늘어난다. UserDefaults + (연동 시) 클라우드 백업.
+    @Published private(set) var coins: Int = 0
+    /// 오늘 보상형 광고를 본(보상받은) 횟수(0…dailyAdLimit). 날짜가 바뀌면 0으로 리셋된다.
+    /// 기기·하루 단위 throttle이라 클라우드에는 동기화하지 않는다(코인 잔액만 백업).
+    @Published private(set) var adsWatchedToday: Int = 0
+    /// 뽑기로 얻은 '자동깃발' 보유 수. 게임에서 자동깃발을 쓰면 여기서 차감된다(영구 인벤토리).
+    /// UserDefaults + (연동 시) 클라우드 백업.
+    @Published private(set) var ownedFlags: Int = 0
+
+    /// 보상형 광고 하루 최대 시청(=보상) 횟수.
+    static let dailyAdLimit = 5
+    /// 광고 1회 시청 보상 코인 수.
+    static let adRewardCoins = 30
+    /// 첫 실행 시 1회 지급하는 시작 코인.
+    static let startingCoins = 100
+    /// 자동깃발 기능 도입 후 첫 실행 시 1회 지급하는 시작 자동깃발(0에서 시작하지 않도록). 튜닝 포인트.
+    static let startingFlags = 10
+    /// 뽑기 1회 비용(코인).
+    static let drawCost = 30
+    /// 황금지뢰 1개 발견 보상(코인).
+    static let goldenMineReward = 10
+
     let deviceId: String
     /// 사용자가 닉네임을 직접 정했는지(머지 시 로컬 우선 판단용). 복원 중 변경은 제외.
     private(set) var nicknameSetByUser = false
@@ -50,6 +75,8 @@ final class RankingStore: ObservableObject {
     private var lastSyncedDeviceId = ""
     /// 클라우드 복원으로 프로퍼티를 갱신하는 동안 true(닉네임 didSet 가드).
     private var isRestoring = false
+    /// 오늘 날짜 키("yyyy-MM-dd") — 광고 시청 횟수 리셋 경계. 바뀌면 adsWatchedToday를 0으로.
+    private var adRewardDay = ""
     private let online = RankingService()
     private let backup = UserBackupService()
     private let defaults = UserDefaults.standard
@@ -61,8 +88,15 @@ final class RankingStore: ObservableObject {
         static let wins     = "ranking.raceWins"
         static let losses   = "ranking.raceLosses"
         static let draws    = "ranking.raceDraws"
+        static let touchBest = "ranking.touchBest"
         static let nicknameSetByUser  = "ranking.nicknameSetByUser"
         static let lastSyncedDeviceId = "ranking.lastSyncedDeviceId"
+        static let coins            = "shop.coins"
+        static let adsWatchedToday  = "shop.adsWatchedToday"
+        static let adRewardDay      = "shop.adRewardDay"
+        static let startGranted     = "shop.startGranted"   // 시작 코인 1회 지급 여부
+        static let ownedFlags       = "shop.ownedFlags"
+        static let starterFlagsGranted = "shop.starterFlagsGranted"   // 시작 자동깃발 1회 지급 여부
     }
 
     private init() {
@@ -82,8 +116,29 @@ final class RankingStore: ObservableObject {
         raceWins   = defaults.integer(forKey: Keys.wins)
         raceLosses = defaults.integer(forKey: Keys.losses)
         raceDraws  = defaults.integer(forKey: Keys.draws)
+        // 협동 최고 기록: 저장값이 0보다 크면 기록 있음, 아니면 nil(미기록).
+        let savedTouch = defaults.integer(forKey: Keys.touchBest)
+        touchBest = savedTouch > 0 ? savedTouch : nil
         nicknameSetByUser  = defaults.bool(forKey: Keys.nicknameSetByUser)
         lastSyncedDeviceId = defaults.string(forKey: Keys.lastSyncedDeviceId) ?? ""
+        // 코인: 첫 실행이면 시작 코인을 1회 지급한다(이후 실행은 저장된 잔액을 그대로 쓴다).
+        if defaults.bool(forKey: Keys.startGranted) {
+            coins = defaults.integer(forKey: Keys.coins)
+        } else {
+            coins = Self.startingCoins
+            defaults.set(coins, forKey: Keys.coins)
+            defaults.set(true, forKey: Keys.startGranted)
+        }
+        ownedFlags      = defaults.integer(forKey: Keys.ownedFlags)
+        // 자동깃발: 도입 후 첫 실행이면 시작 지급을 1회 더해 준다(신규·기존 유저가 0에서 시작하지 않도록).
+        if !defaults.bool(forKey: Keys.starterFlagsGranted) {
+            ownedFlags += Self.startingFlags
+            defaults.set(ownedFlags, forKey: Keys.ownedFlags)
+            defaults.set(true, forKey: Keys.starterFlagsGranted)
+        }
+        adsWatchedToday = defaults.integer(forKey: Keys.adsWatchedToday)
+        adRewardDay     = defaults.string(forKey: Keys.adRewardDay) ?? ""
+        rollOverAdDayIfNeeded()   // 마지막 시청 이후 날짜가 지났으면 오늘 횟수를 리셋
     }
 
     // MARK: - 대전 전적
@@ -106,6 +161,113 @@ final class RankingStore: ObservableObject {
         case .draw: raceDraws += 1;  defaults.set(raceDraws, forKey: Keys.draws)
         }
         backupIfLinked()
+    }
+
+    // MARK: - 코인 / 광고 보상
+
+    /// 오늘 보상형 광고를 더 볼 수 있는 횟수(0이면 한도 소진).
+    var remainingRewardedAds: Int { max(0, Self.dailyAdLimit - adsWatchedToday) }
+
+    /// 코인 추가(광고 보상·구매). 0 이하면 무시. 저장 + (연동 시) 클라우드 백업.
+    func addCoins(_ amount: Int) {
+        guard amount > 0 else { return }
+        coins += amount
+        defaults.set(coins, forKey: Keys.coins)
+        backupIfLinked()
+    }
+
+    /// 코인 차감(아이템 구매 등). 잔액이 부족하면 차감하지 않고 false.
+    @discardableResult
+    func spendCoins(_ amount: Int) -> Bool {
+        guard amount > 0, coins >= amount else { return false }
+        coins -= amount
+        defaults.set(coins, forKey: Keys.coins)
+        backupIfLinked()
+        return true
+    }
+
+    /// 상점 진입 등에서 호출 — 날짜가 바뀌었으면 오늘 광고 시청 횟수를 리셋한다.
+    func refreshDailyRewards() { rollOverAdDayIfNeeded() }
+
+    /// 보상형 광고 1회 시청 완료 처리 — 한도가 남아 있으면 코인을 주고 시청 횟수를 올린다.
+    /// 한도 초과면 nil(보상 없음). 성공하면 지급한 코인 수를 돌려준다.
+    @discardableResult
+    func claimRewardedAd() -> Int? {
+        rollOverAdDayIfNeeded()
+        guard adsWatchedToday < Self.dailyAdLimit else { return nil }
+        adsWatchedToday += 1
+        defaults.set(adsWatchedToday, forKey: Keys.adsWatchedToday)
+        addCoins(Self.adRewardCoins)   // 저장 + 백업은 addCoins가 처리
+        return Self.adRewardCoins
+    }
+
+    // MARK: - 코인 보상 (게임에서 모으는 코인)
+
+    /// 솔로 클리어 보상(난이도별 코인).
+    static func clearReward(_ d: Difficulty) -> Int {
+        switch d {
+        case .beginner:     return 1
+        case .intermediate: return 5
+        case .expert:       return 10
+        case .ultimate:     return 20
+        }
+    }
+
+    /// 솔로 클리어 보상 지급 — 지급한 코인 수를 돌려준다.
+    @discardableResult
+    func awardClearReward(_ d: Difficulty) -> Int {
+        let reward = Self.clearReward(d)
+        addCoins(reward)               // 저장 + (연동 시) 백업은 addCoins가 처리
+        return reward
+    }
+
+    /// 황금지뢰 1개 발견 보상 지급.
+    func awardGoldenMine() { addCoins(Self.goldenMineReward) }
+
+    // MARK: - 아이템 뽑기
+
+    /// 뽑기가 가능한지(코인이 충분한지).
+    var canDraw: Bool { coins >= Self.drawCost }
+
+    /// 뽑기 1회 — 코인이 충분하면 비용을 차감하고 뽑힌 아이템을 보유에 넣어 돌려준다.
+    /// 코인이 모자라면 아무것도 하지 않고 nil. (지금 풀에는 자동깃발 하나뿐이라 항상 깃발이 나온다)
+    func draw() -> GachaItem? {
+        guard spendCoins(Self.drawCost) else { return nil }
+        let item = GachaItem.allCases.randomElement()!
+        switch item {
+        case .flag:
+            ownedFlags += 1
+            defaults.set(ownedFlags, forKey: Keys.ownedFlags)
+        }
+        return item
+    }
+
+    /// 자동깃발 1개 소비(게임에서 사용). 보유가 있으면 차감·저장·백업 후 true, 없으면 false.
+    @discardableResult
+    func consumeFlag() -> Bool {
+        guard ownedFlags > 0 else { return false }
+        ownedFlags -= 1
+        defaults.set(ownedFlags, forKey: Keys.ownedFlags)
+        backupIfLinked()
+        return true
+    }
+
+    /// 날짜("yyyy-MM-dd")가 바뀌었으면 오늘 시청 횟수를 0으로 리셋한다.
+    private func rollOverAdDayIfNeeded() {
+        let today = Self.todayKey()
+        guard adRewardDay != today else { return }
+        adRewardDay = today
+        adsWatchedToday = 0
+        defaults.set(adRewardDay, forKey: Keys.adRewardDay)
+        defaults.set(adsWatchedToday, forKey: Keys.adsWatchedToday)
+    }
+
+    /// 기기 로컬 시간 기준 오늘 날짜 키("yyyy-MM-dd").
+    private static func todayKey() -> String {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = .current
+        let c = cal.dateComponents([.year, .month, .day], from: Date())
+        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
     }
 
     // MARK: - 조회
@@ -145,9 +307,38 @@ final class RankingStore: ObservableObject {
         return isBest
     }
 
+    /// "너에게 닿기를"(협동) 한 판 성공 기록 — 로컬 최고 갱신 + (개인 신기록이면) 온라인 반영. 새 최고면 true.
+    /// 협동이라 승/패 전적(raceWins…)은 건드리지 않고, "만나기까지 걸린 시간"만 기록한다.
+    @discardableResult
+    func recordTouch(timeSec: Int) -> Bool {
+        guard timeSec > 0 else { return false }
+        let isBest = touchBest == nil || timeSec < touchBest!
+        if isBest {
+            touchBest = timeSec
+            defaults.set(timeSec, forKey: Keys.touchBest)
+            online.submitTouchBest(name: nickname, timeSec: timeSec, deviceId: deviceId)
+        }
+        backupIfLinked()
+        return isBest
+    }
+
     /// 온라인 상위 기록 조회(난이도별, 빠른 순). 오프라인/미구성이면 빈 배열.
     func fetchOnline(_ d: Difficulty, limit: Int = 50) async -> [ScoreEntry] {
         (try? await online.top(difficulty: d, limit: limit)) ?? []
+    }
+
+    /// 협동("너에게 닿기를") 온라인 상위 기록(빠른 순). 오프라인/미구성이면 빈 배열.
+    func fetchTouchOnline(limit: Int = 50) async -> [ScoreEntry] {
+        (try? await online.topTouch(limit: limit)) ?? []
+    }
+
+    /// 협동 온라인 전체에서 내 최고 기록의 등수(1부터). 오프라인/미구성/기록 없음이면 nil.
+    func touchOnlineRank() async -> Int? {
+        guard let myBest = touchBest else { return nil }
+        let list = await fetchTouchOnline(limit: 300)
+        guard !list.isEmpty else { return nil }
+        let faster = list.filter { $0.deviceId != deviceId && $0.timeSec < myBest }.count
+        return faster + 1
     }
 
     /// 온라인 전체에서 내 최고 기록의 등수(1부터). 오프라인/미구성/기록 없음이면 nil.
@@ -181,6 +372,9 @@ final class RankingStore: ObservableObject {
             nicknameSetByUser: nicknameSetByUser,
             records: localRecords,
             raceWins: raceWins, raceLosses: raceLosses, raceDraws: raceDraws,
+            coins: coins,
+            ownedFlags: ownedFlags,
+            touchBest: touchBest,
             lastSyncedDeviceId: deviceId)
         await backup.save(uid: uid, data: snapshot)
     }
@@ -215,19 +409,32 @@ final class RankingStore: ObservableObject {
         trim()
         persist()
 
-        // 전적: 같은 기기 재로그인이면 max(2배 방지), 다른 기기면 합산
+        // 전적·코인: 같은 기기 재로그인이면 max(2배 방지), 다른 기기면 합산
         if remote.lastSyncedDeviceId == deviceId {
             raceWins   = max(raceWins, remote.raceWins)
             raceLosses = max(raceLosses, remote.raceLosses)
             raceDraws  = max(raceDraws, remote.raceDraws)
+            coins      = max(coins, remote.coins)
+            ownedFlags = max(ownedFlags, remote.ownedFlags)
         } else {
             raceWins   += remote.raceWins
             raceLosses += remote.raceLosses
             raceDraws  += remote.raceDraws
+            coins      += remote.coins
+            ownedFlags += remote.ownedFlags
         }
         defaults.set(raceWins, forKey: Keys.wins)
         defaults.set(raceLosses, forKey: Keys.losses)
         defaults.set(raceDraws, forKey: Keys.draws)
+        defaults.set(coins, forKey: Keys.coins)
+        defaults.set(ownedFlags, forKey: Keys.ownedFlags)
+
+        // 협동 최고 기록: 기기와 무관하게 "더 빠른(작은) 쪽"을 남긴다(기록은 합산이 아니라 최선값).
+        if let remoteTouch = remote.touchBest {
+            let merged = Swift.min(touchBest ?? remoteTouch, remoteTouch)
+            touchBest = merged
+            defaults.set(merged, forKey: Keys.touchBest)
+        }
 
         // 닉네임: 로컬을 사용자가 정했으면 유지, 아니면 클라우드의 사용자 설정명 채택
         if !nicknameSetByUser, remote.nicknameSetByUser, !remote.nickname.isEmpty {
@@ -282,6 +489,8 @@ final class RankingService {
     // FirebaseMatchService와 동일한 명명된 DB를 사용한다.
     private let db = Firestore.firestore(database: "mineappdatabase")
     private let collection = "scores"
+    // 협동("너에게 닿기를")은 난이도 개념이 없어 별도 컬렉션에 둔다(난이도 랭킹과 섞이지 않게).
+    private let touchCollection = "touchScores"
 
     /// 보안 규칙(auth != null)을 만족시키기 위해 모든 읽기/쓰기 전에 익명 로그인을 보장한다.
     /// 앱 시작 시 미리 로그인하지만(AppDelegate), 빠른 클리어/느린 네트워크로 아직이면 여기서 기다린다.
@@ -332,9 +541,46 @@ final class RankingService {
         }
         return Array(all.sorted { $0.timeSec < $1.timeSec }.prefix(limit))
     }
+
+    /// 협동("너에게 닿기를") 개인 최고 기록을 1기기 1행으로 갱신(upsert). 문서 ID = deviceId.
+    func submitTouchBest(name: String, timeSec: Int, deviceId: String) {
+        let docId = deviceId
+        Task {
+            do {
+                try await ensureSignedIn()
+                try await db.collection(touchCollection).document(docId).setData([
+                    "name": name,
+                    "timeSec": timeSec,
+                    "deviceId": deviceId,
+                    "createdAt": FieldValue.serverTimestamp()
+                ], merge: true)
+            } catch {
+                print("협동 랭킹 제출 실패(\(docId)): \(error)")
+            }
+        }
+    }
+
+    /// 협동 상위 기록(빠른 순). 정렬은 클라이언트에서 한다(색인 불필요).
+    func topTouch(limit: Int) async throws -> [ScoreEntry] {
+        try await ensureSignedIn()
+        let snap = try await db.collection(touchCollection)
+            .limit(to: 300)
+            .getDocuments()
+        let all: [ScoreEntry] = snap.documents.compactMap { doc in
+            guard let name = doc.get("name") as? String,
+                  let time = (doc.get("timeSec") as? NSNumber)?.intValue else { return nil }
+            let device = doc.get("deviceId") as? String ?? ""
+            let ts = (doc.get("createdAt") as? Timestamp)?.dateValue() ?? Date()
+            return ScoreEntry(id: doc.documentID, name: name, difficulty: "touch",
+                              timeSec: time, date: ts, deviceId: device)
+        }
+        return Array(all.sorted { $0.timeSec < $1.timeSec }.prefix(limit))
+    }
     #else
     func submitBest(_ e: ScoreEntry) {}
     func top(difficulty d: Difficulty, limit: Int) async throws -> [ScoreEntry] { [] }
+    func submitTouchBest(name: String, timeSec: Int, deviceId: String) {}
+    func topTouch(limit: Int) async throws -> [ScoreEntry] { [] }
     #endif
 }
 
@@ -348,6 +594,9 @@ struct UserBackupData {
     var raceWins: Int
     var raceLosses: Int
     var raceDraws: Int
+    var coins: Int
+    var ownedFlags: Int            // 보유 자동깃발 수.
+    var touchBest: Int?            // "너에게 닿기를"(협동) 최고 기록(초). 없으면 nil.
     var lastSyncedDeviceId: String
 }
 
@@ -376,6 +625,9 @@ final class UserBackupService {
                 "raceWins": data.raceWins,
                 "raceLosses": data.raceLosses,
                 "raceDraws": data.raceDraws,
+                "coins": data.coins,
+                "ownedFlags": data.ownedFlags,
+                "touchBest": data.touchBest ?? 0,   // 0 = 미기록(로드 시 nil로 환원)
                 "lastSyncedDeviceId": data.lastSyncedDeviceId,
                 "schemaVersion": Self.schemaVersion,
                 "updatedAt": FieldValue.serverTimestamp()
@@ -402,6 +654,7 @@ final class UserBackupService {
                 return ScoreEntry(id: id, name: name, difficulty: difficulty,
                                   timeSec: timeSec, date: date, deviceId: "")
             }
+            let touch = (d["touchBest"] as? NSNumber)?.intValue ?? 0
             return UserBackupData(
                 nickname: d["nickname"] as? String ?? "",
                 nicknameSetByUser: d["nicknameSetByUser"] as? Bool ?? false,
@@ -409,6 +662,9 @@ final class UserBackupService {
                 raceWins: (d["raceWins"] as? NSNumber)?.intValue ?? 0,
                 raceLosses: (d["raceLosses"] as? NSNumber)?.intValue ?? 0,
                 raceDraws: (d["raceDraws"] as? NSNumber)?.intValue ?? 0,
+                coins: (d["coins"] as? NSNumber)?.intValue ?? 0,
+                ownedFlags: (d["ownedFlags"] as? NSNumber)?.intValue ?? 0,
+                touchBest: touch > 0 ? touch : nil,
                 lastSyncedDeviceId: d["lastSyncedDeviceId"] as? String ?? "")
         } catch {
             print("내 정보 복원 읽기 실패(\(uid)): \(error)")

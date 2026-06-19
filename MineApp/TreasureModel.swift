@@ -42,12 +42,17 @@ final class TreasureModel: ObservableObject {
     private var pendingSafe: [Int] = []
     private var pendingExploded: [Int] = []
 
+    /// 새 판 시작 시 자동깃발 보유 수를 가져온다(상점 인벤토리 연결). 미주입 시 0.
+    var autoFlagSupplier: () -> Int = { 0 }
+    /// 자동깃발 1개를 실제로 썼을 때 호출 — 상점 인벤토리에서 영구 차감용.
+    var onConsumeAutoFlag: (() -> Void)?
+
     @Published private(set) var grid: [[TCell]] = []
     @Published private(set) var state: GameState = .ready
     @Published private(set) var elapsed = 0
     @Published private(set) var minesHit = 0          // 지뢰 밟은 횟수(패널티 발동 수)
     @Published private(set) var revealedCount = 0
-    @Published private(set) var autoFlagTickets = 0    // 자동깃발 아이템 남은 횟수(판 시작 시 지급)
+    @Published private(set) var autoFlagTickets = 0    // 자동깃발 아이템 남은 횟수(보유 인벤토리에서 채움)
     /// 지뢰를 밟은 칸의 폭발 효과 — 잠시 뒤 자동으로 사라진다. 뷰가 이 목록을 그린다.
     @Published private(set) var blasts: [Blast] = []
 
@@ -59,7 +64,6 @@ final class TreasureModel: ObservableObject {
 
     private var timer: Timer?
     private static let neighbors = [(-1,-1),(-1,0),(-1,1),(0,-1),(0,1),(1,-1),(1,0),(1,1)]
-    static let startingItems = 5   // 판 시작 시 지급하는 자동깃발 아이템 수
 
     init(size: Int = 51) {
         self.size = size | 1    // 짝수면 +1 해서 홀수로(정중앙 보장)
@@ -124,7 +128,7 @@ final class TreasureModel: ObservableObject {
         elapsed = 0
         minesHit = 0
         revealedCount = 0
-        autoFlagTickets = Self.startingItems   // 새 판 → 자동깃발 아이템 충전
+        autoFlagTickets = autoFlagSupplier()   // 새 판 → 보유 자동깃발 인벤토리에서 채운다
         blasts.removeAll()
         stunned = false
         pendingSafe.removeAll(); pendingExploded.removeAll()
@@ -288,10 +292,15 @@ final class TreasureModel: ObservableObject {
         guard !toFlag.isEmpty else { return false }   // 꽂을 지뢰가 없으면 아이템을 쓰지 않는다
 
         autoFlagTickets -= 1
+        onConsumeAutoFlag?()    // 보유 인벤토리에서도 1개 영구 차감
         for (nr, nc) in toFlag { grid[nr][nc].isFlagged = true }
         Haptics.tap()
         return true
     }
+
+    /// 보유 자동깃발 수를 현재 인벤토리에서 다시 읽어 채운다(보드는 그대로).
+    /// init이 supplier 주입 전에 새 판을 만들기 때문에, 솔로 뷰가 주입 직후 1회 호출해 동기화한다.
+    func loadAutoFlagSupply() { autoFlagTickets = autoFlagSupplier() }
 
     /// 탭 한 번 — 닫힌 칸이면 열기, 열린 숫자면 코드(주변 일괄 열기).
     func primaryTap(_ r: Int, _ c: Int) {

@@ -54,6 +54,10 @@ final class RaceViewModel: ObservableObject {
         // 내 조작이 있으면 자리비움 타이머 리셋
         game.onLocalAction = { [weak self] in self?.registerActivity() }
 
+        // 자동깃발: 내(플레이어) 보드는 보유 인벤토리에서 채우고 쓸 때마다 영구 차감한다(봇은 미연결=0).
+        game.autoFlagSupplier = { RankingStore.shared.ownedFlags }
+        game.onConsumeAutoFlag = { _ = RankingStore.shared.consumeFlag() }
+
         // 지뢰 대결(공유 보드): 내 동작을 상대에게 내보내고, 상대 동작을 내 보드에 반영한다.
         game.onPushReveal = { [weak self] safe, exploded in self?.service.pushReveal(safe, exploded: exploded) }
         game.onPushFlag = { [weak self] index, set in self?.service.pushFlag(index, set: set) }

@@ -117,6 +117,10 @@ protocol MatchService: AnyObject {
     var onRemoteBoard: ((SharedBoardState) -> Void)? { get set }
     /// 상대가 매치에서 나갔을 때 호출(부전승 처리용). 패배(지뢰 밟음)와는 구분된다.
     var onOpponentLeft: (() -> Void)? { get set }
+    /// 협동("너에게 닿기를"): 파트너가 확성기에 도달했을 때 그 위치(셀 인덱스)를 받는다.
+    var onPing: ((Int) -> Void)? { get set }
+    /// 협동: 파트너가 지뢰를 밟았을 때 호출 — 내 깃발 1개를 무작위로 떨어뜨린다.
+    var onFlagPenalty: (() -> Void)? { get set }
     /// 자동 대기열 매칭: 같은 난이도·규칙 상대를 찾으면 공유 MatchInfo 반환
     func find(difficulty: Difficulty, rule: RaceRule) async throws -> MatchInfo
     /// 방 만들기(호스트): 코드를 onRoomCode로 알리고, 상대가 입장하면 MatchInfo 반환
@@ -131,8 +135,18 @@ protocol MatchService: AnyObject {
     func pushReveal(_ safe: [Int], exploded: [Int])
     /// 지뢰 대결(공유 보드): 내 깃발을 꽂거나(set=true) 뺀다(set=false).
     func pushFlag(_ index: Int, set: Bool)
+    /// 협동("너에게 닿기를"): 내가 도달한 확성기 위치(셀 인덱스)를 파트너에게 알린다.
+    func pushPing(_ index: Int)
+    /// 협동: 내가 지뢰를 밟았으니 파트너의 깃발 1개를 떨어뜨리라고 알린다.
+    func pushFlagPenalty()
     /// 매치 종료/이탈
     func leave()
+}
+
+/// 확성기 핑·깃발 페널티는 협동 모드에서만 쓰여 오프라인(목/봇) 서비스엔 기본 무동작을 준다.
+extension MatchService {
+    func pushPing(_ index: Int) {}
+    func pushFlagPenalty() {}
 }
 
 /// 오프라인 테스트용 목 상대 — 봇이 시간에 따라 진행하다 일정 시각에 완료한다.
@@ -142,6 +156,8 @@ final class MockMatchService: MatchService {
     var onRoomCode: ((String) -> Void)?
     var onRemoteBoard: ((SharedBoardState) -> Void)?
     var onOpponentLeft: (() -> Void)?   // 목 상대는 나가지 않으므로 호출되지 않음
+    var onPing: ((Int) -> Void)?
+    var onFlagPenalty: (() -> Void)?
 
     private var timer: Timer?
     private var elapsed = 0
@@ -230,6 +246,8 @@ final class BotMatchService: MatchService {
     var onRoomCode: ((String) -> Void)?
     var onRemoteBoard: ((SharedBoardState) -> Void)?
     var onOpponentLeft: (() -> Void)?   // 봇은 나가지 않으므로 호출되지 않음
+    var onPing: ((Int) -> Void)?
+    var onFlagPenalty: (() -> Void)?
 
     private let rule: RaceRule
     private var info: MatchInfo?

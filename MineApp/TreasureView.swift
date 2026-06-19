@@ -8,6 +8,7 @@ struct TreasureView: View {
     @StateObject private var game = TreasureModel(size: 51)
     @State private var flagMode = true     // 보물찾기는 깃발 위주 플레이라 기본 ON
     @State private var probing = false     // 자동깃발 아이템 발동 대기
+    @State private var wiredInventory = false   // 자동깃발 인벤토리 배선 1회만
 
     private let gold = Color(red: 0.95, green: 0.78, blue: 0.30)
 
@@ -38,6 +39,15 @@ struct TreasureView: View {
         }
         .onChange(of: game.state) { _, s in
             if s != .playing { probing = false }   // 게임 끝/리셋 → 발동 대기 해제
+        }
+        .onAppear {
+            guard !wiredInventory else { return }
+            wiredInventory = true
+            // 자동깃발: 보유 인벤토리에서 채우고 쓸 때마다 영구 차감한다.
+            // (init이 supplier 주입 전에 새 판을 만들므로, 주입 직후 보유량을 다시 읽어 채운다)
+            game.autoFlagSupplier = { RankingStore.shared.ownedFlags }
+            game.onConsumeAutoFlag = { _ = RankingStore.shared.consumeFlag() }
+            game.loadAutoFlagSupply()
         }
     }
 

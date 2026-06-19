@@ -55,6 +55,10 @@ final class TreasureRaceViewModel: ObservableObject {
         // 공유 보드: 내가 연 칸/터뜨린 지뢰를 상대에게 보내고, 상대 동작을 내 보드에 반영한다.
         game.onPushReveal = { [weak self] safe, exploded in self?.service.pushReveal(safe, exploded: exploded) }
         service.onRemoteBoard = { [weak self] board in self?.game.applyRemote(board) }
+
+        // 자동깃발: 보유 인벤토리에서 채우고 쓸 때마다 영구 차감한다(startShared가 supplier를 읽는다).
+        game.autoFlagSupplier = { RankingStore.shared.ownedFlags }
+        game.onConsumeAutoFlag = { _ = RankingStore.shared.consumeFlag() }
     }
 
     func start(_ entry: TreasureRaceEntry) {

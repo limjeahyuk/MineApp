@@ -178,10 +178,12 @@ enum SelfTest {
         print("\n[자동깃발] 숫자칸 주변 지뢰 자동 깃발 아이템")
         let nb8 = [(-1,-1),(-1,0),(-1,1),(0,-1),(0,1),(1,-1),(1,0),(1,1)]
         for diff in Difficulty.allCases {
+            var inv = 3                          // 보유 자동깃발 인벤토리(주입)
             let ig = GameModel()
+            ig.autoFlagSupplier = { inv }
+            ig.onConsumeAutoFlag = { inv -= 1 }
             ig.startSolo(difficulty: diff)
-            check(ig.autoFlagTickets == GameModel.initialTickets(for: diff),
-                  "\(diff.rawValue): 새 판 티켓 = \(GameModel.initialTickets(for: diff))개")
+            check(ig.autoFlagTickets == 3, "\(diff.rawValue): 새 판 티켓 = 보유 인벤토리(3개)")
             ig.reveal(0, 0)                     // 첫 클릭(지뢰 배치 + 영역 오픈)
             let before = ig.autoFlagTickets
 
@@ -208,15 +210,19 @@ enum SelfTest {
                       "\(diff.rawValue): 주변 지뢰 \(expect.count)개 전부 깃발")
                 check(ig.state == .playing, "\(diff.rawValue): 자동깃발 후에도 진행 중(안 죽음)")
                 check(ig.autoFlagTickets == before - 1, "\(diff.rawValue): 티켓 1 차감")
+                check(inv == before - 1, "\(diff.rawValue): 보유 인벤토리도 1 차감")
             } else {
                 check(false, "\(diff.rawValue): 대상 숫자칸 못 찾음")
             }
         }
-        // 잘못된 대상 거부 + 소진/재충전 (초급=1개로 검증)
+        // 잘못된 대상 거부 + 소진/재충전 (보유 1개로 검증)
+        var zinv = 1
         let z = GameModel()
+        z.autoFlagSupplier = { zinv }
+        z.onConsumeAutoFlag = { zinv -= 1 }
         z.startSolo(difficulty: .beginner)
         z.reveal(0, 0)
-        check(z.autoFlagTickets == 1, "초급 티켓 1개")
+        check(z.autoFlagTickets == 1, "보유 1개 → 티켓 1개")
         // 닫힌 칸엔 못 쓴다(false, 티켓 보존)
         findClosed: for r in 0..<z.rows {
             for c in 0..<z.cols where !z.grid[r][c].isRevealed {
@@ -231,7 +237,7 @@ enum SelfTest {
                 if z.useAutoFlag(r, c) { firstUse = true; break findUse }
             }
         }
-        check(firstUse && z.autoFlagTickets == 0, "숫자칸 사용 후 티켓 0개")
+        check(firstUse && z.autoFlagTickets == 0 && zinv == 0, "숫자칸 사용 후 티켓·보유 0개")
         // 티켓 0개면 또 다른 숫자칸에도 못 쓴다
         var again = true
         findUse2: for r in 0..<z.rows {
@@ -240,8 +246,9 @@ enum SelfTest {
             }
         }
         check(!again, "티켓 0개면 사용 불가(false)")
+        zinv = 2                  // 보유를 다시 채우면 새 판에서 반영된다
         z.newGame()
-        check(z.autoFlagTickets == 1, "새 판 → 티켓 재충전")
+        check(z.autoFlagTickets == 2, "새 판 → 현재 보유 인벤토리(2개) 반영")
 
         // ── 시드 판: 판 코드 (왕복 / 재현성 / 거부) ──────────
         print("\n[시드 판] 판 코드")

@@ -10,9 +10,12 @@ struct RankingView: View {
     @State private var loadingDiff: Set<Difficulty> = []
     @State private var editingName = false
     @State private var draftName = ""
+    /// "너에게 닿기를"(협동) 온라인 전체 등수 — 로딩 중·오프라인이면 nil.
+    @State private var touchRank: Int? = nil
 
     private let appBackground = Theme.bg
     private let gold = Color(red: 0.95, green: 0.78, blue: 0.30)
+    private let coopAccent = Color(red: 0.40, green: 0.70, blue: 0.55)
     private let cardBackground = Theme.fill
 
     var body: some View {
@@ -22,6 +25,8 @@ struct RankingView: View {
                 header
                 difficultyPicker
                 raceStatsCard                 // 전역 전적 — 난이도와 무관하므로 상단 고정
+                    .padding(.horizontal, 18)
+                coopBestCard                  // 협동("너에게 닿기를") 최고 기록 — 난이도 없음, 상단 고정
                     .padding(.horizontal, 18)
                 // 난이도별 기록 — 좌우로 슬라이드해서 넘긴다(난이도 선택과 동기화).
                 TabView(selection: $difficulty) {
@@ -42,7 +47,10 @@ struct RankingView: View {
             }
             .padding(.top, 14)
         }
-        .task { await preloadAll() }
+        .task {
+            await preloadAll()
+            touchRank = await store.touchOnlineRank()
+        }
         .alert("닉네임 변경", isPresented: $editingName) {
             TextField("닉네임", text: $draftName)
             Button("저장") {
@@ -149,6 +157,45 @@ struct RankingView: View {
         .background(RoundedRectangle(cornerRadius: 16)
             .fill(cardBackground)
             .overlay(RoundedRectangle(cornerRadius: 16).stroke(gold.opacity(0.25), lineWidth: 1)))
+    }
+
+    // MARK: 협동 최고 기록 (너에게 닿기를)
+
+    /// "너에게 닿기를" 협동 최고 기록 + 온라인 전체 등수. 난이도가 없어 상단에 고정으로 둔다.
+    private var coopBestCard: some View {
+        HStack(spacing: 14) {
+            Text("🤝").font(.system(size: 26))
+            VStack(alignment: .leading, spacing: 3) {
+                Text("너에게 닿기를 · 협동 최고")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(Theme.textSecondary)
+                if let best = store.touchBest {
+                    Text(timeLabel(best))
+                        .font(.system(size: 24, weight: .heavy, design: .rounded))
+                        .foregroundColor(Theme.text)
+                } else {
+                    Text("아직 기록 없음")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundColor(Theme.textTertiary)
+                }
+            }
+            Spacer()
+            if let rank = touchRank {
+                VStack(spacing: 2) {
+                    Text("전체")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(Theme.textSecondary)
+                    Text("\(rank)등")
+                        .font(.system(size: 20, weight: .heavy, design: .rounded))
+                        .foregroundColor(coopAccent)
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity)
+        .background(RoundedRectangle(cornerRadius: 16)
+            .fill(cardBackground)
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(coopAccent.opacity(0.30), lineWidth: 1)))
     }
 
     private func statItem(value: String, label: String, color: Color) -> some View {

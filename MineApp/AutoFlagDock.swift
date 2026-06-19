@@ -50,7 +50,8 @@ struct AutoFlagDock: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("자동깃발")
                         .font(.system(size: dense ? 11 : 13, weight: .bold))
-                    Text(probing ? "숫자칸 선택" : "남은 \(tickets)개")
+                    Text(probing ? "숫자칸 선택"
+                                 : (tickets > 0 ? "남은 \(tickets)개" : "상점에서 충전"))
                         .font(.system(size: dense ? 9 : 11, weight: .medium))
                         .opacity(0.85)
                 }

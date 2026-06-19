@@ -10,6 +10,7 @@ enum GameLaunch: Identifiable {
     case joinRoom(code: String)              // 코드로 참가
     case treasureSolo                        // 보물찾기 혼자 연습
     case treasureOnline(TreasureRaceEntry)   // 보물찾기 온라인(랜덤·방 만들기·코드 참가)
+    case touchOnline(TouchEntry)             // "너에게 닿기를" 협동(랜덤·방 만들기·코드 참가)
 
     var id: String {
         switch self {
@@ -25,6 +26,12 @@ enum GameLaunch: Identifiable {
             case .host:         return "treasure-host"
             case .join(let c):  return "treasure-join-\(c)"
             }
+        case .touchOnline(let e):
+            switch e {
+            case .quick:        return "touch-quick"
+            case .host:         return "touch-host"
+            case .join(let c):  return "touch-join-\(c)"
+            }
         }
     }
 
@@ -34,7 +41,7 @@ enum GameLaunch: Identifiable {
         switch self {
         case .solo(let d), .quickRace(let d, _), .bot(let d, _), .hostRoom(let d, _):
             return d.prefersLandscape
-        case .joinRoom, .treasureSolo, .treasureOnline:
+        case .joinRoom, .treasureSolo, .treasureOnline, .touchOnline:
             return false
         }
     }
@@ -77,6 +84,8 @@ struct RootView: View {
             TreasureView(onClose: goHome)
         case .treasureOnline(let entry):
             TreasureMultiplayerView(entry: entry, onClose: goHome)
+        case .touchOnline(let entry):
+            TouchMultiplayerView(entry: entry, onClose: goHome)
         }
     }
 
@@ -110,9 +119,17 @@ struct StartView: View {
     @State private var showProfile = false
     /// 환경설정 시트 표시 여부
     @State private var showSettings = false
+    /// 상점 시트 표시 여부
+    @State private var showShop = false
+    /// 상점을 열 때 처음 보여줄 탭(코인 칩→충전, 뽑기 카드→뽑기).
+    @State private var shopInitialTab: ShopView.Tab = .coins
+
+    /// 코인 잔액을 상단 칩에 실시간으로 보여주려고 관찰한다.
+    @ObservedObject private var store = RankingStore.shared
 
     private let appBackground = Theme.bg
     private let contentMaxWidth: CGFloat = 460
+    private let gold = Color(red: 0.95, green: 0.78, blue: 0.30)
 
     var body: some View {
         GeometryReader { geo in
@@ -131,7 +148,12 @@ struct StartView: View {
                 .frame(minHeight: geo.size.height)
             }
         }
+        // 상단 코인 칩 — 잔액을 보여주고 누르면 상점을 연다(모바일 게임 관례).
+        .safeAreaInset(edge: .top) { topBar }
         .background(appBackground.ignoresSafeArea())
+        .sheet(isPresented: $showShop) {
+            ShopView(initialTab: shopInitialTab, onClose: { showShop = false })
+        }
         .sheet(isPresented: $showProfile) {
             ProfileView(onClose: { showProfile = false })
         }
@@ -179,6 +201,16 @@ struct StartView: View {
                 subtitle: "지뢰찾기 · 보물찾기 온라인 대전",
                 color: Color(red: 0.20, green: 0.62, blue: 0.50)
             ) { showMulti = true }
+
+            modeCard(
+                emoji: "🎰",
+                title: "아이템 뽑기",
+                subtitle: "코인으로 아이템을 뽑아요",
+                color: gold
+            ) {
+                shopInitialTab = .gacha
+                showShop = true
+            }
         }
     }
 
@@ -252,6 +284,40 @@ struct StartView: View {
         .buttonStyle(.plain)
     }
 
+    // MARK: 상단 바 — 코인 잔액 / 상점
+
+    /// 화면 맨 위 오른쪽에 떠 있는 코인 칩. 누르면 상점 시트가 열린다.
+    private var topBar: some View {
+        HStack {
+            Spacer()
+            Button {
+                Haptics.tap()
+                shopInitialTab = .coins
+                showShop = true
+            } label: {
+                HStack(spacing: 7) {
+                    Text("🪙").font(.system(size: 15))
+                    Text(store.coins.formatted())
+                        .font(.system(size: 15, weight: .bold, design: .rounded))
+                        .foregroundColor(Theme.text)
+                        .contentTransition(.numericText())
+                        .animation(.snappy, value: store.coins)
+                    Image(systemName: "plus.circle.fill")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundColor(gold)
+                }
+                .padding(.leading, 14)
+                .padding(.trailing, 10)
+                .padding(.vertical, 8)
+                .background(Capsule().fill(Theme.fill)
+                    .overlay(Capsule().stroke(gold.opacity(0.4), lineWidth: 1)))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 6)
+    }
+
     // MARK: 타이틀
 
     private var titleBlock: some View {
@@ -274,16 +340,35 @@ private struct MultiMenuSheet: View {
 
     /// 어떤 게임으로 대전할지 — 시트 맨 위 스위처에서 고른다.
     enum Game: String, CaseIterable, Identifiable {
-        case mine, treasure
+        case mine, treasure, touch
         var id: String { rawValue }
-        var emoji: String { self == .mine ? "💣" : "💎" }
-        var title: String { self == .mine ? "지뢰찾기" : "보물찾기" }
+        var emoji: String {
+            switch self {
+            case .mine:     return "💣"
+            case .treasure: return "💎"
+            case .touch:    return "🤝"
+            }
+        }
+        var title: String {
+            switch self {
+            case .mine:     return "지뢰찾기"
+            case .treasure: return "보물찾기"
+            case .touch:    return "너에게 닿기를"
+            }
+        }
         var tagline: String {
-            self == .mine ? "레이스 · 대결 · 협동" : "가운데 보물까지 먼저!"
+            switch self {
+            case .mine:     return "레이스 · 대결 · 협동"
+            case .treasure: return "가운데 보물까지 먼저!"
+            case .touch:    return "길 뚫어 서로 만나기"
+            }
         }
         var accent: Color {
-            self == .mine ? Color(red: 0.25, green: 0.55, blue: 0.95)
-                          : Color(red: 0.95, green: 0.74, blue: 0.24)
+            switch self {
+            case .mine:     return Color(red: 0.25, green: 0.55, blue: 0.95)
+            case .treasure: return Color(red: 0.95, green: 0.74, blue: 0.24)
+            case .touch:    return Color(red: 0.40, green: 0.70, blue: 0.55)
+            }
         }
     }
 
@@ -316,7 +401,11 @@ private struct MultiMenuSheet: View {
                 header
                 gameSwitcher
                 Group {
-                    if game == .mine { mineSection } else { treasureSection }
+                    switch game {
+                    case .mine:     mineSection
+                    case .treasure: treasureSection
+                    case .touch:    touchSection
+                    }
                 }
                 .transition(.opacity)
                 Spacer(minLength: 0)
@@ -364,12 +453,14 @@ private struct MultiMenuSheet: View {
                         : g.accent.opacity(0.15)))
                 VStack(spacing: 2) {
                     Text(g.title)
-                        .font(.system(size: 16, weight: .bold))
+                        .font(.system(size: 15, weight: .bold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                     Text(g.tagline)
                         .font(.system(size: 11, weight: .medium))
                         .opacity(0.9)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.8)
+                        .minimumScaleFactor(0.7)
                 }
                 .foregroundColor(selected ? .white : Theme.textSecondary)
             }
@@ -456,6 +547,42 @@ private struct MultiMenuSheet: View {
         HStack(spacing: 11) {
             Text("💎").font(.system(size: 22))
             Text("지뢰밭을 헤치고 같은 보드의 가운데 보물까지 먼저 도달하면 승리해요.")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(Theme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 14).fill(Theme.fill))
+    }
+
+    // MARK: 너에게 닿기를 — 협동(랜덤·방 만들기·코드 참가)
+
+    private var touchSection: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            touchBlurb
+            VStack(alignment: .leading, spacing: 10) {
+                sectionLabel("함께하기", accent: Game.touch.accent)
+                actionRow(icon: "bolt.fill", title: "온라인 랜덤 매칭",
+                          subtitle: "길을 뚫어 서로 만나기", color: botColor) {
+                    onLaunch(.touchOnline(.quick))
+                }
+                actionRow(icon: "person.badge.plus", title: "친구와 방 만들기",
+                          subtitle: "코드를 발급해 초대", color: friendAccent) {
+                    onLaunch(.touchOnline(.host))
+                }
+                joinRow(accent: friendAccent) {
+                    onLaunch(.touchOnline(.join(code: normalizedCode)))
+                }
+            }
+        }
+    }
+
+    /// "너에게 닿기를" 규칙을 한 줄로 안내하는 작은 카드.
+    private var touchBlurb: some View {
+        HStack(spacing: 11) {
+            Text("🤝").font(.system(size: 22))
+            Text("80×80 보드 양 끝에서 시작해, 안개를 헤치고 길을 뚫어 서로 만나면 둘 다 성공! 걸린 시간이 협동 랭킹에 올라가요.")
                 .font(.system(size: 12, weight: .medium))
                 .foregroundColor(Theme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -713,8 +840,9 @@ private struct ProfileView: View {
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 18) {
                     profileHeader
-                    accountSection
+                    walletSection
                     recordList
+                    accountSection
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 20)
@@ -733,6 +861,40 @@ private struct ProfileView: View {
         }
     }
 
+    /// 보유 — 코인 잔액 + 뽑기로 모은 아이템.
+    private var walletSection: some View {
+        VStack(spacing: 10) {
+            HStack {
+                Text("보유")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(Theme.textSecondary)
+                Spacer()
+            }
+            HStack(spacing: 10) {
+                walletChip(emoji: "🪙", label: "코인", value: store.coins.formatted())
+                walletChip(emoji: "🚩", label: "자동깃발", value: "\(store.ownedFlags)")
+            }
+        }
+    }
+
+    private func walletChip(emoji: String, label: String, value: String) -> some View {
+        HStack(spacing: 10) {
+            Text(emoji).font(.system(size: 22))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(value)
+                    .font(.system(size: 17, weight: .heavy, design: .rounded))
+                    .foregroundColor(Theme.text)
+                Text(label)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(Theme.textSecondary)
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 14).padding(.vertical, 12)
+        .frame(maxWidth: .infinity)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Theme.fill))
+    }
+
     private var profileHeader: some View {
         VStack(spacing: 10) {
             ZStack {
@@ -744,7 +906,7 @@ private struct ProfileView: View {
             Text(store.nickname)
                 .font(.system(size: 20, weight: .bold))
                 .foregroundColor(Theme.text)
-            Text("닉네임은 환경설정에서 변경할 수 있어요")
+            Text("닉네임은 랭킹 화면에서 변경할 수 있어요")
                 .font(.system(size: 12))
                 .foregroundColor(Theme.textSecondary)
         }
@@ -914,13 +1076,11 @@ private struct ProfileView: View {
 
 // MARK: - 환경설정
 
-/// 환경설정 시트 — 닉네임 변경 + 햅틱(진동) on/off.
+/// 환경설정 시트 — 화면 테마 + 햅틱(진동) on/off.
 private struct SettingsView: View {
     let onClose: () -> Void
-    @ObservedObject private var store = RankingStore.shared
     @ObservedObject private var theme = ThemeManager.shared
 
-    @State private var nicknameDraft = ""
     @State private var hapticsOn = Haptics.isEnabled
 
     private let sheetBackground = Theme.surface
@@ -930,7 +1090,6 @@ private struct SettingsView: View {
         NavigationStack {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 20) {
-                    nicknameSection
                     themeSection
                     hapticsSection
                     Spacer(minLength: 0)
@@ -945,31 +1104,9 @@ private struct SettingsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("닫기") { commit(); onClose() }
+                    Button("닫기") { onClose() }
                 }
             }
-        }
-        .onAppear { nicknameDraft = store.nickname }
-    }
-
-    private var nicknameSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("닉네임")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(Theme.textSecondary)
-            TextField("", text: $nicknameDraft,
-                      prompt: Text("닉네임 입력").foregroundColor(Theme.textTertiary))
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundColor(Theme.text)
-                .autocorrectionDisabled()
-                .submitLabel(.done)
-                .onSubmit { commit() }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 14)
-                .background(RoundedRectangle(cornerRadius: 12).fill(Theme.fill))
-            Text("랭킹에 표시되는 이름이에요 (최대 16자)")
-                .font(.system(size: 11))
-                .foregroundColor(Theme.textTertiary)
         }
     }
 
@@ -1026,14 +1163,6 @@ private struct SettingsView: View {
             .padding(.vertical, 10)
             .background(RoundedRectangle(cornerRadius: 12).fill(Theme.fill))
         }
-    }
-
-    /// 닉네임 변경 반영 (공백 제거 + 16자 제한, 비어 있으면 무시).
-    private func commit() {
-        let trimmed = nicknameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        let capped = String(trimmed.prefix(16))
-        if capped != store.nickname { store.nickname = capped }
     }
 }
 
