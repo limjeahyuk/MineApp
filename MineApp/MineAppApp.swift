@@ -2,6 +2,9 @@ import SwiftUI
 import UIKit
 
 import FirebaseCore
+#if canImport(GoogleSignIn)
+import GoogleSignIn
+#endif
 #if canImport(FirebaseAuth)
 import FirebaseAuth
 #endif
@@ -77,6 +80,12 @@ struct MineAppApp: App {
                     if CommandLine.arguments.contains("--rankingtest") {
                         await RankingSelfTest.run()
                     }
+                    #endif
+                }
+                // Google 로그인 OAuth 콜백 처리
+                .onOpenURL { url in
+                    #if canImport(GoogleSignIn)
+                    _ = GIDSignIn.sharedInstance.handle(url)
                     #endif
                 }
         }

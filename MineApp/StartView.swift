@@ -698,6 +698,7 @@ private struct ProfileView: View {
     let onClose: () -> Void
     @ObservedObject private var store = RankingStore.shared
     @ObservedObject private var appleAuth = AppleAuthService.shared
+    @ObservedObject private var googleAuth = GoogleAuthService.shared
     @Environment(\.colorScheme) private var colorScheme
 
     /// 연동 진행 중 표시.
@@ -753,41 +754,28 @@ private struct ProfileView: View {
 
     // MARK: 계정 연동 (Apple)
 
-    /// Apple 계정 연동 섹션 — 미연동이면 로그인 버튼, 연동됨이면 상태를 보여준다.
+    /// 계정 연동 섹션 — 미연동이면 로그인 버튼, 연동됨이면 상태를 보여준다(Apple·Google).
     @ViewBuilder
     private var accountSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("계정")
+                Text("계정 연동")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(Theme.textSecondary)
                 Spacer()
             }
 
-            if appleAuth.isLinked {
-                HStack(spacing: 12) {
-                    Image(systemName: "checkmark.seal.fill")
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundColor(.green)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Apple 계정 연동됨")
-                            .font(.system(size: 15, weight: .bold))
-                            .foregroundColor(Theme.text)
-                        Text(appleAuth.email ?? "기기를 바꿔도 기록이 복구돼요")
-                            .font(.system(size: 12))
-                            .foregroundColor(Theme.textSecondary)
-                    }
-                    Spacer()
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 14)
-                .background(RoundedRectangle(cornerRadius: 12).fill(Theme.fill))
-            } else {
-                Text("Apple로 로그인하면 닉네임·기록·전적이 안전하게 보관되어, 기기를 바꿔도 그대로 복구할 수 있어요.")
+            if !appleAuth.isLinked && !googleAuth.isLinked {
+                Text("로그인하면 닉네임·기록·전적이 안전하게 보관되어, 기기를 바꿔도 그대로 복구할 수 있어요.")
                     .font(.system(size: 12))
                     .foregroundColor(Theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
+            }
 
+            // Apple
+            if appleAuth.isLinked {
+                linkedRow(title: "Apple 계정 연동됨", subtitle: appleAuth.email)
+            } else {
                 SignInWithAppleButton(.signIn) { request in
                     appleAuth.configure(request)
                 } onCompletion: { result in
@@ -796,6 +784,27 @@ private struct ProfileView: View {
                 .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
                 .frame(height: 48)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
+                .disabled(linking)
+                .opacity(linking ? 0.6 : 1)
+            }
+
+            // Google
+            if googleAuth.isLinked {
+                linkedRow(title: "Google 계정 연동됨", subtitle: googleAuth.email)
+            } else {
+                Button { handleGoogleSignIn() } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "globe")
+                            .font(.system(size: 18, weight: .bold))
+                        Text("Google로 계속하기")
+                            .font(.system(size: 17, weight: .semibold))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 48)
+                    .foregroundColor(.white)
+                    .background(RoundedRectangle(cornerRadius: 12)
+                        .fill(Color(red: 0.26, green: 0.52, blue: 0.96)))
+                }
                 .disabled(linking)
                 .opacity(linking ? 0.6 : 1)
             }
@@ -809,24 +818,59 @@ private struct ProfileView: View {
         }
     }
 
-    /// Apple 로그인 결과 처리 — 연동/전환이면 데이터를 동기화하고, 실패면 메시지를 남긴다.
+    /// 연동 완료 상태 행(Apple·Google 공통).
+    private func linkedRow(title: String, subtitle: String?) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "checkmark.seal.fill")
+                .font(.system(size: 22, weight: .semibold))
+                .foregroundColor(.green)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundColor(Theme.text)
+                Text(subtitle ?? "기기를 바꿔도 기록이 복구돼요")
+                    .font(.system(size: 12))
+                    .foregroundColor(Theme.textSecondary)
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Theme.fill))
+    }
+
+    /// 연동 결과(Apple·Google 공통) 처리 — 데이터 동기화 + 안내 메시지.
+    private func apply(_ outcome: LinkOutcome) async {
+        switch outcome {
+        case .linked(let uid, let suggestedName):
+            await store.syncAfterLink(uid: uid, suggestedName: suggestedName)
+            linkMessage = "연동 완료! 이제 기기를 바꿔도 기록이 복구돼요."
+        case .switched(let uid, let suggestedName):
+            await store.syncAfterLink(uid: uid, suggestedName: suggestedName)
+            linkMessage = "기존 계정의 기록을 불러왔어요."
+        case .cancelled:
+            break
+        case .failed(let error):
+            linkMessage = "연동에 실패했어요: \(error.localizedDescription)"
+        }
+    }
+
+    /// Apple 로그인 결과 처리.
     private func handleAppleResult(_ result: Result<ASAuthorization, Error>) {
         linking = true
         linkMessage = nil
         Task {
-            let outcome = await appleAuth.handle(result)
-            switch outcome {
-            case .linked(let uid, let suggestedName):
-                await store.syncAfterLink(uid: uid, suggestedName: suggestedName)
-                linkMessage = "연동 완료! 이제 기기를 바꿔도 기록이 복구돼요."
-            case .switched(let uid, let suggestedName):
-                await store.syncAfterLink(uid: uid, suggestedName: suggestedName)
-                linkMessage = "기존 Apple 계정의 기록을 불러왔어요."
-            case .cancelled:
-                break
-            case .failed(let error):
-                linkMessage = "연동에 실패했어요: \(error.localizedDescription)"
-            }
+            await apply(appleAuth.handle(result))
+            linking = false
+        }
+    }
+
+    /// Google 로그인 시작 + 결과 처리.
+    private func handleGoogleSignIn() {
+        linking = true
+        linkMessage = nil
+        Task {
+            await apply(googleAuth.signIn())
             linking = false
         }
     }

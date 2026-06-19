@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A676334C2FE4C3050010BA00 /* GoogleSignIn in Frameworks */ = {isa = PBXBuildFile; productRef = A676334B2FE4C3050010BA00 /* GoogleSignIn */; };
+		A676334E2FE4C3050010BA00 /* GoogleSignInSwift in Frameworks */ = {isa = PBXBuildFile; productRef = A676334D2FE4C3050010BA00 /* GoogleSignInSwift */; };
 		FB0000000000000000000003 /* FirebaseCore in Frameworks */ = {isa = PBXBuildFile; productRef = FB0000000000000000000001 /* FirebaseCore */; };
 		FB0000000000000000000004 /* FirebaseFirestore in Frameworks */ = {isa = PBXBuildFile; productRef = FB0000000000000000000002 /* FirebaseFirestore */; };
 		FB0000000000000000000006 /* FirebaseDatabase in Frameworks */ = {isa = PBXBuildFile; productRef = FB0000000000000000000005 /* FirebaseDatabase */; };
@@ -26,8 +28,10 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A676334C2FE4C3050010BA00 /* GoogleSignIn in Frameworks */,
 				FB0000000000000000000003 /* FirebaseCore in Frameworks */,
 				FB0000000000000000000004 /* FirebaseFirestore in Frameworks */,
+				A676334E2FE4C3050010BA00 /* GoogleSignInSwift in Frameworks */,
 				FB0000000000000000000006 /* FirebaseDatabase in Frameworks */,
 				FB0000000000000000000008 /* FirebaseAuth in Frameworks */,
 			);
@@ -76,6 +80,8 @@
 				FB0000000000000000000002 /* FirebaseFirestore */,
 				FB0000000000000000000005 /* FirebaseDatabase */,
 				FB0000000000000000000007 /* FirebaseAuth */,
+				A676334B2FE4C3050010BA00 /* GoogleSignIn */,
+				A676334D2FE4C3050010BA00 /* GoogleSignInSwift */,
 			);
 			productName = MineApp;
 			productReference = AA0000000000000000000004 /* MineApp.app */;
@@ -108,6 +114,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				A625E7002FE0E50100A31E3B /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */,
+				A676334A2FE4C3050010BA00 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */,
 			);
 			productRefGroup = AA0000000000000000000003 /* Products */;
 			projectDirPath = "";
@@ -262,14 +269,15 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = MineApp/MineApp.entitlements;
 				CODE_SIGN_IDENTITY = "-";
 				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Development";
-				CODE_SIGN_ENTITLEMENTS = MineApp/MineApp.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 8WW9CMZ6D2;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -297,14 +305,15 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = MineApp/MineApp.entitlements;
 				CODE_SIGN_IDENTITY = "-";
 				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Development";
-				CODE_SIGN_ENTITLEMENTS = MineApp/MineApp.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 8WW9CMZ6D2;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -359,9 +368,27 @@
 				minimumVersion = 12.14.0;
 			};
 		};
+		A676334A2FE4C3050010BA00 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/google/GoogleSignIn-iOS";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 9.2.0;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		A676334B2FE4C3050010BA00 /* GoogleSignIn */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A676334A2FE4C3050010BA00 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */;
+			productName = GoogleSignIn;
+		};
+		A676334D2FE4C3050010BA00 /* GoogleSignInSwift */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A676334A2FE4C3050010BA00 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */;
+			productName = GoogleSignInSwift;
+		};
 		FB0000000000000000000001 /* FirebaseCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = A625E7002FE0E50100A31E3B /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
