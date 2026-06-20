@@ -201,16 +201,6 @@ struct StartView: View {
                 subtitle: "지뢰찾기 · 보물찾기 온라인 대전",
                 color: Color(red: 0.20, green: 0.62, blue: 0.50)
             ) { showMulti = true }
-
-            modeCard(
-                emoji: "🎰",
-                title: "아이템 뽑기",
-                subtitle: "코인으로 아이템을 뽑아요",
-                color: gold
-            ) {
-                shopInitialTab = .gacha
-                showShop = true
-            }
         }
     }
 
