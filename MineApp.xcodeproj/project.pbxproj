@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		A676334C2FE4C3050010BA00 /* GoogleSignIn in Frameworks */ = {isa = PBXBuildFile; productRef = A676334B2FE4C3050010BA00 /* GoogleSignIn */; };
 		A676334E2FE4C3050010BA00 /* GoogleSignInSwift in Frameworks */ = {isa = PBXBuildFile; productRef = A676334D2FE4C3050010BA00 /* GoogleSignInSwift */; };
+		AD0000000000000000000003 /* GoogleMobileAds in Frameworks */ = {isa = PBXBuildFile; productRef = AD0000000000000000000001 /* GoogleMobileAds */; };
 		FB0000000000000000000003 /* FirebaseCore in Frameworks */ = {isa = PBXBuildFile; productRef = FB0000000000000000000001 /* FirebaseCore */; };
 		FB0000000000000000000004 /* FirebaseFirestore in Frameworks */ = {isa = PBXBuildFile; productRef = FB0000000000000000000002 /* FirebaseFirestore */; };
 		FB0000000000000000000006 /* FirebaseDatabase in Frameworks */ = {isa = PBXBuildFile; productRef = FB0000000000000000000005 /* FirebaseDatabase */; };
@@ -34,6 +35,7 @@
 				A676334E2FE4C3050010BA00 /* GoogleSignInSwift in Frameworks */,
 				FB0000000000000000000006 /* FirebaseDatabase in Frameworks */,
 				FB0000000000000000000008 /* FirebaseAuth in Frameworks */,
+				AD0000000000000000000003 /* GoogleMobileAds in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -82,6 +84,7 @@
 				FB0000000000000000000007 /* FirebaseAuth */,
 				A676334B2FE4C3050010BA00 /* GoogleSignIn */,
 				A676334D2FE4C3050010BA00 /* GoogleSignInSwift */,
+				AD0000000000000000000001 /* GoogleMobileAds */,
 			);
 			productName = MineApp;
 			productReference = AA0000000000000000000004 /* MineApp.app */;
@@ -115,6 +118,7 @@
 			packageReferences = (
 				A625E7002FE0E50100A31E3B /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */,
 				A676334A2FE4C3050010BA00 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */,
+				AD0000000000000000000002 /* XCRemoteSwiftPackageReference "swift-package-manager-google-mobile-ads" */,
 			);
 			productRefGroup = AA0000000000000000000003 /* Products */;
 			projectDirPath = "";
@@ -273,7 +277,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 5;
 				DEVELOPMENT_TEAM = 8WW9CMZ6D2;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -309,7 +313,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 5;
 				DEVELOPMENT_TEAM = 8WW9CMZ6D2;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -376,6 +380,14 @@
 				minimumVersion = 9.2.0;
 			};
 		};
+		AD0000000000000000000002 /* XCRemoteSwiftPackageReference "swift-package-manager-google-mobile-ads" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/googleads/swift-package-manager-google-mobile-ads";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 13.0.0;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -388,6 +400,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = A676334A2FE4C3050010BA00 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */;
 			productName = GoogleSignInSwift;
+		};
+		AD0000000000000000000001 /* GoogleMobileAds */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AD0000000000000000000002 /* XCRemoteSwiftPackageReference "swift-package-manager-google-mobile-ads" */;
+			productName = GoogleMobileAds;
 		};
 		FB0000000000000000000001 /* FirebaseCore */ = {
 			isa = XCSwiftPackageProductDependency;

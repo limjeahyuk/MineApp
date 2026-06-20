@@ -187,8 +187,7 @@ struct ShopView: View {
             let soldOut = remaining <= 0
 
             Button {
-                Haptics.tap()
-                showingAd = true
+                watchRewardedAd()
             } label: {
                 HStack(spacing: 14) {
                     ZStack {
@@ -449,6 +448,21 @@ struct ShopView: View {
     }
 
     // MARK: 동작
+
+    /// 광고 보고 코인 받기 — 실제 AdMob 보상형 광고를 띄운다.
+    /// 광고가 아직 준비되지 않았거나(로딩 중·노필) SDK가 없으면 기존 시뮬레이션 광고로 폴백한다.
+    /// 보상 지급은 두 경로 모두 `store.claimRewardedAd()`로 처리해 하루 한도 규칙을 지킨다.
+    private func watchRewardedAd() {
+        Haptics.tap()
+        let presented = RewardedAdManager.shared.present {
+            if let reward = store.claimRewardedAd() {
+                showToast("🪙 +\(reward) 코인 받았어요!")
+            }
+        }
+        if !presented {
+            showingAd = true   // 광고 미준비(개발/오프라인) → 시뮬레이션 폴백
+        }
+    }
 
     /// 코인 패키지 구매(시뮬레이션). 출시 버전에서는 여기서 StoreKit 결제 + 영수증 검증 후 지급한다.
     private func buy(_ pack: CoinPack) {

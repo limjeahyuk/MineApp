@@ -28,6 +28,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
             Auth.auth().signInAnonymously()
         }
         #endif
+        // 보상형 광고 SDK 초기화 + 첫 광고 미리 로드(현재 테스트 광고 ID).
+        RewardedAdManager.shared.start()
         return true
     }
 }
