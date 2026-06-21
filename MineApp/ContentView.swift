@@ -418,13 +418,12 @@ struct ContentView: View {
         if used { Haptics.notify(.success) } else { Haptics.tap() }
     }
 
-    /// 아이템 버튼/손잡이 탭 — 티켓이 있으면 발동 대기(probing)를 켜고 서랍은 닫는다. 다시 누르면 취소.
+    /// 아이템 버튼/손잡이 탭 — 티켓이 있으면 발동 대기(probing)를 켠다. 서랍은 그대로 열어 둬 연속 사용이 쉽다. 다시 누르면 취소.
     private func toggleProbing() {
         Haptics.tap()
         if probing { probing = false; return }
         guard game.autoFlagTickets > 0, game.state == .playing else { return }
         probing = true
-        drawerOpen = false
     }
 
     /// 어떤 팝업이 떠 있으면 아이템 컨트롤은 숨긴다(팝업과 겹치지 않게).

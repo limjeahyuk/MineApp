@@ -822,6 +822,10 @@ private struct ProfileView: View {
     @State private var linking = false
     /// 연동 결과 안내 메시지.
     @State private var linkMessage: String?
+    /// 닉네임 변경 알럿 표시 여부.
+    @State private var editingName = false
+    /// 닉네임 변경 입력값.
+    @State private var draftName = ""
 
     private let sheetBackground = Theme.surface
 
@@ -847,6 +851,16 @@ private struct ProfileView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("닫기") { onClose() }
                 }
+            }
+            .alert("닉네임 변경", isPresented: $editingName) {
+                TextField("닉네임", text: $draftName)
+                Button("저장") {
+                    let trimmed = draftName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty { store.nickname = String(trimmed.prefix(16)) }
+                }
+                Button("취소", role: .cancel) {}
+            } message: {
+                Text("랭킹에 표시될 이름이에요 (최대 16자)")
             }
         }
     }
@@ -893,10 +907,21 @@ private struct ProfileView: View {
                     .font(.system(size: 32, weight: .semibold))
                     .foregroundColor(Theme.text)
             }
-            Text(store.nickname)
-                .font(.system(size: 20, weight: .bold))
-                .foregroundColor(Theme.text)
-            Text("닉네임은 랭킹 화면에서 변경할 수 있어요")
+            Button {
+                draftName = store.nickname
+                editingName = true
+            } label: {
+                HStack(spacing: 6) {
+                    Text(store.nickname)
+                        .font(.system(size: 20, weight: .bold))
+                        .foregroundColor(Theme.text)
+                    Image(systemName: "pencil")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(Theme.textSecondary)
+                }
+            }
+            .buttonStyle(.plain)
+            Text("닉네임을 눌러 변경할 수 있어요")
                 .font(.system(size: 12))
                 .foregroundColor(Theme.textSecondary)
         }

@@ -46,12 +46,13 @@ struct TouchBoardView: View {
             }
             .onAppear {
                 // 내 시작점(열려 있는 곳)이 화면 중앙에 오도록 스크롤한다.
-                // 80×80 LazyVGrid는 첫 레이아웃 직후 먼 셀로의 scrollTo가 한 번에 안 먹을 수 있어,
-                // 짧은 간격으로 몇 번 재시도해 확실히 시작 지점으로 보낸다(이미 맞으면 무동작).
+                // 80×80 LazyVGrid는 첫 레이아웃 직후 먼 셀로의 scrollTo가 한 번에 안 먹을 수 있어
+                // (특히 시작점이 우/하단이면 게으른 셀이 아직 생성 전이라 한 번엔 못 간다),
+                // 레이아웃이 자리잡을 때까지 좀 더 길게 여러 번 재시도한다(이미 맞으면 무동작).
                 guard !didCenter else { return }
                 didCenter = true
                 let idx = game.myStart.0 * game.size + game.myStart.1
-                for delay in [0.0, 0.2, 0.5] {
+                for delay in [0.0, 0.15, 0.35, 0.6, 0.9, 1.3, 1.8] {
                     DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
                         proxy.scrollTo(idx, anchor: .center)
                     }
@@ -142,11 +143,17 @@ struct TouchBoardView: View {
             VStack(spacing: 6) {
                 ForEach(pings) { p in
                     HStack(spacing: 8) {
-                        Image(systemName: "location.north.fill")
-                            .font(.system(size: 15, weight: .bold))
-                            .rotationEffect(.radians(heading(to: p)))
-                        Text("📣 파트너가 이쪽에서 울렸어요")
-                            .font(.system(size: 13, weight: .bold))
+                        if p.mine {
+                            // 내가 울린 사이렌 — 위치는 내가 아니까 화살표 없이 확인만.
+                            Text("📣 사이렌을 울렸어요! 파트너에게 알렸어요")
+                                .font(.system(size: 13, weight: .bold))
+                        } else {
+                            Image(systemName: "location.north.fill")
+                                .font(.system(size: 15, weight: .bold))
+                                .rotationEffect(.radians(heading(to: p)))
+                            Text("📣 파트너가 이쪽에서 울렸어요")
+                                .font(.system(size: 13, weight: .bold))
+                        }
                     }
                     .foregroundColor(.white)
                     .padding(.horizontal, 14).padding(.vertical, 8)

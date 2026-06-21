@@ -188,6 +188,101 @@ enum GuideContent {
     ]
 }
 
+// MARK: - 멀티 플레이 가이드 데이터
+
+enum MultiGuideContent {
+    private static let mineBlue     = Color(red: 0.25, green: 0.55, blue: 0.95)
+    private static let treasureGold = Color(red: 0.95, green: 0.74, blue: 0.24)
+    private static let touchGreen   = Color(red: 0.40, green: 0.70, blue: 0.55)
+
+    /// 멀티 한 종류 — 게임 소개 + 승리 조건 + 규칙/특수 규칙 목록.
+    struct Game: Identifiable {
+        let id = UUID()
+        let emoji: String
+        let title: String
+        let tagline: String
+        let accent: Color
+        let goal: String           // 승리 조건 한 줄
+        let rules: [GuideItem]     // 규칙·특수 규칙
+    }
+
+    /// 모든 멀티 공통 — 시작(매칭) 방법.
+    static let startMethods: [GuideItem] = [
+        GuideItem(
+            icon: .emoji("🎲"),
+            title: "랜덤 매칭",
+            detail: "비슷한 때 접속한 다른 사람과 자동으로 짝지어 같은 보드에서 시작해요. 혼자 눌러도 상대를 찾아줘요."),
+        GuideItem(
+            icon: .emoji("🔑"),
+            title: "방 만들기 · 코드로 참가",
+            detail: "방을 만들면 6자리 코드가 나와요. 친구가 그 코드를 입력하면 둘이 같은 방, 똑같은 보드에서 대결해요. (지뢰찾기는 방을 만든 사람이 종류·난이도를 정해요.)"),
+        GuideItem(
+            icon: .emoji("🤖"),
+            title: "봇과 대전 · 혼자 연습",
+            detail: "인터넷 없이도 연습할 수 있어요. 지뢰찾기는 봇과 대전, 보물찾기는 혼자 연습으로 들어가요."),
+    ]
+
+    static let games: [Game] = [
+        // 💣 지뢰찾기 — 스피드 / 지뢰 대결 / 합동
+        Game(
+            emoji: "💣",
+            title: "지뢰찾기",
+            tagline: "같은 보드, 세 가지 승부",
+            accent: mineBlue,
+            goal: "같은 지뢰판을 두 사람이 함께 풀어요. 고른 종류에 따라 이기는 방법이 달라져요.",
+            rules: [
+                GuideItem(icon: .emoji("🏃"), title: "스피드",
+                    detail: "같은 보드를 각자 풀어, 안전한 칸을 먼저 다 연 사람이 승리해요. 상대 진행도가 화면 위에 막대로 보여요."),
+                GuideItem(icon: .emoji("⚔️"), title: "지뢰 대결",
+                    detail: "한 보드를 실시간으로 함께 봐요. 보드가 끝났을 때 깃발로 지뢰를 더 많이 맞힌 사람이 승리예요(맞힌 깃발 +1, 틀린 깃발 −1). 밟아 터진 지뢰는 누구의 점수도 아니에요."),
+                GuideItem(icon: .emoji("🤝"), title: "합동",
+                    detail: "한 보드를 둘이 함께 풀어 안전한 칸을 모두 열면 같이 승리해요. 단, 둘 중 누구든 지뢰를 밟으면 함께 패배하니 호흡이 중요해요."),
+                GuideItem(icon: .symbol("slider.horizontal.3", mineBlue), title: "난이도·상대 고르기",
+                    detail: "초급부터 최고급까지 난이도를 고르고, 실시간 매칭·봇·친구 방 중에서 상대를 정할 수 있어요."),
+            ]),
+
+        // 💎 보물찾기 — 가운데 보물까지 먼저
+        Game(
+            emoji: "💎",
+            title: "보물찾기",
+            tagline: "가운데 보물까지 먼저!",
+            accent: treasureGold,
+            goal: "같은 보드에서 각자 구석에서 출발해, 가운데 보물 칸을 먼저 연 사람이 승리해요.",
+            rules: [
+                GuideItem(icon: .emoji("🧭"), title: "반대편 구석에서 출발",
+                    detail: "방을 만든 사람은 왼쪽 위, 참가한 사람은 오른쪽 아래에서 시작해요. 둘 다 가운데를 향해 길을 뚫어요."),
+                GuideItem(icon: .emoji("🧱"), title: "길 이어 파기",
+                    detail: "이미 연 칸 근처만 열 수 있어요. 출발 구석에서 중앙까지 한 칸씩 길을 이어 나가야 해요."),
+                GuideItem(icon: .emoji("💥"), title: "지뢰는 함정 (안 죽어요)",
+                    detail: "밟아도 게임오버는 아니에요. 대신 주변 5×5 칸이 도로 닫히고 잠깐 멈춰요(그 안 지뢰도 다시 섞여요). 그만큼 시간을 잃죠."),
+                GuideItem(icon: .emoji("🌶️"), title: "중앙일수록 빽빽",
+                    detail: "가운데로 갈수록 지뢰가 촘촘해져요. 보물 코앞이 가장 어려운 구간이에요."),
+                GuideItem(icon: .symbol("person.fill", treasureGold), title: "혼자 연습",
+                    detail: "상대 없이 같은 규칙으로 길 뚫기를 연습할 수 있어요."),
+            ]),
+
+        // 🤝 너에게 닿기를 — 협동, 서로 만나기
+        Game(
+            emoji: "🤝",
+            title: "너에게 닿기를",
+            tagline: "길 뚫어 서로 만나기 · 협동",
+            accent: touchGreen,
+            goal: "80×80 큰 보드 양 끝에서 시작한 두 사람이 서로를 향해 길을 파, 두 사람이 연 칸이 맞닿으면 둘 다 성공! 만나기까지 걸린 시간이 협동 랭킹에 올라가요.",
+            rules: [
+                GuideItem(icon: .emoji("🌫️"), title: "안개 — 내 주변만 보여요",
+                    detail: "내가 연 칸 둘레 3칸까지만 보여요. 상대가 가까이 오면 상대 칸·깃발이 내 안개 안에 나타나 '근처에 왔다'를 알 수 있어요."),
+                GuideItem(icon: .emoji("🧱"), title: "길 이어 파기",
+                    detail: "지뢰찾기처럼 이미 연 칸 옆만 열 수 있어요. 상대가 있을 방향으로 한 줄씩 길을 이어가세요."),
+                GuideItem(icon: .emoji("💣"), title: "지뢰 밟으면 둘 다 손해",
+                    detail: "1.5초 동안 멈추고, 게다가 파트너가 꽂아둔 깃발 1개가 무작위로 빠져요. 협동이라 내 실수가 파트너에게도 영향을 줘요."),
+                GuideItem(icon: .emoji("📣"), title: "확성기 5개",
+                    detail: "보드에 숨은 확성기 칸을 열면 파트너 화면에 '여기서 울렸어요' 방향 화살표가 잠깐 떠요. 만날 방향을 잡는 데 도움이 돼요."),
+                GuideItem(icon: .symbol("flag.fill", touchGreen), title: "깃발은 서로의 신호",
+                    detail: "꽂은 깃발은 파트너 안개에도 보여서 '여기 지뢰 있어'라고 알려주는 신호가 돼요."),
+            ]),
+    ]
+}
+
 // MARK: - 미니보드 렌더러
 
 /// 튜토리얼 일러스트용 정적 미니보드.
@@ -290,10 +385,11 @@ private struct TutoCellView: View {
 struct TutorialView: View {
     let onClose: () -> Void
 
-    /// 상단 탭 — 튜토리얼(기초) / 공략(패턴)
+    /// 상단 탭 — 튜토리얼(기초) / 공략(패턴) / 멀티(대전 모드)
     enum Tab: String, CaseIterable, Identifiable {
         case basics = "튜토리얼"
         case patterns = "공략"
+        case multi = "멀티"
         var id: String { rawValue }
     }
     @State private var tab: Tab = .basics
@@ -311,6 +407,7 @@ struct TutorialView: View {
                 TabView(selection: $tab) {
                     tabPage { basicsTab }.tag(Tab.basics)
                     tabPage { patternsTab }.tag(Tab.patterns)
+                    tabPage { multiTab }.tag(Tab.multi)
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
             }
@@ -399,6 +496,96 @@ struct TutorialView: View {
         .frame(maxWidth: .infinity)
         .padding(.top, 4)
         .padding(.bottom, 2)
+    }
+
+    // MARK: 멀티 탭 — 대전·협동 모드 안내
+
+    private var multiTab: some View {
+        VStack(spacing: 14) {
+            multiIntro
+            sectionHeader("🚀 시작 방법")
+            ForEach(MultiGuideContent.startMethods) { guideRow($0) }
+            sectionHeader("🎮 게임별 규칙")
+            ForEach(MultiGuideContent.games) { multiGameCard($0) }
+        }
+    }
+
+    private var multiIntro: some View {
+        VStack(spacing: 6) {
+            Text("🏁 멀티 플레이")
+                .font(.system(size: 17, weight: .heavy, design: .rounded))
+                .foregroundColor(.white)
+            Text("세 가지 게임을 친구나 랜덤 상대와 함께 즐겨요. 같은 방에 들어가면 똑같은 보드에서 겨뤄요.")
+                .font(.system(size: 13))
+                .foregroundColor(Theme.textSecondary)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 4)
+        .padding(.bottom, 2)
+    }
+
+    /// 멀티 게임 한 종류 카드 — 헤더(이모지+제목) + 승리 조건 + 규칙 목록.
+    private func multiGameCard(_ game: MultiGuideContent.Game) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                Text(game.emoji)
+                    .font(.system(size: 26))
+                    .frame(width: 50, height: 50)
+                    .background(Circle().fill(game.accent.opacity(0.18)))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(game.title)
+                        .font(.system(size: 18, weight: .heavy, design: .rounded))
+                        .foregroundColor(Theme.text)
+                    Text(game.tagline)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(game.accent)
+                }
+                Spacer(minLength: 0)
+            }
+
+            // 승리 조건 강조 줄
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "trophy.fill")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundColor(game.accent)
+                    .padding(.top, 1)
+                Text(game.goal)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(Theme.text)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 10).fill(game.accent.opacity(0.12)))
+
+            VStack(spacing: 8) {
+                ForEach(game.rules) { multiRuleRow($0) }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity)
+        .background(RoundedRectangle(cornerRadius: 16).fill(Theme.fill))
+    }
+
+    /// 멀티 카드 안에 들어가는 규칙 한 줄 — guideRow와 같은 모양이지만 카드 위라 한 단계 어두운 배경.
+    private func multiRuleRow(_ item: GuideItem) -> some View {
+        HStack(alignment: .top, spacing: 11) {
+            guideBadge(item.icon)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.title)
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundColor(Theme.text)
+                Text(item.detail)
+                    .font(.system(size: 13))
+                    .foregroundColor(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 11).fill(Theme.bg))
     }
 
     /// 게임 목표 — 가이드 맨 위 강조 카드.

@@ -65,8 +65,12 @@ struct MineAppApp: App {
     var body: some Scene {
         WindowGroup {
             Group {
+                // 검증용: 한 기기에서 "너에게 닿기를" 호스트+게스트를 동시에 띄워
+                // 서로 다른 곳에서 시작하는지·만나는지 확인하는 로컬 시뮬.
+                if CommandLine.arguments.contains("--touchsim") {
+                    TouchCoopSimView()
                 // 데모/검증용: 실행 인자로 바로 보물찾기 온라인 랜덤 매칭에 진입(시뮬 2대 시연).
-                if CommandLine.arguments.contains("--treasurerace") {
+                } else if CommandLine.arguments.contains("--treasurerace") {
                     TreasureMultiplayerView(entry: .quick, onClose: {})
                 } else {
                     RootView()

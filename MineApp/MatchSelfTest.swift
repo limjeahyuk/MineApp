@@ -49,7 +49,13 @@ enum MatchSelfTest {
                 finish("FAIL — 규칙 동기화 실패(지뢰 사냥이 전달 안 됨)")
                 return
             }
-            NSLog("MATCHTEST: ✓ 시드·규칙 일치 — 양쪽 동일 보드 + 지뢰 사냥 모드")
+            // 역할 배정 — 협동("너에게 닿기를")은 호스트=시작점 A, 게스트=시작점 B로 갈리므로
+            // 이 구분이 깨지면 둘 다 같은 곳에서 시작한다. 같은 핸드셰이크라 여기서 함께 검증한다.
+            guard hostInfo.isHost && !guestInfo.isHost else {
+                finish("FAIL — 역할 배정 오류(host.isHost=\(hostInfo.isHost), guest.isHost=\(guestInfo.isHost)) → 협동에서 같은 곳 시작")
+                return
+            }
+            NSLog("MATCHTEST: ✓ 시드·규칙·역할 일치 — 동일 보드 + 호스트/게스트 구분 OK")
 
             // 3) 실시간 진행률·점수 동기화: 게스트가 보고 → 호스트가 수신하는지
             host.beginRace()

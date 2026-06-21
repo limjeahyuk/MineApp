@@ -29,13 +29,12 @@ struct AutoFlagDock: View {
         }
     }
 
-    /// 아이템 버튼/손잡이 탭 — 티켓이 있으면 발동 대기(probing)를 켜고 서랍은 닫는다. 다시 누르면 취소.
+    /// 아이템 버튼/손잡이 탭 — 티켓이 있으면 발동 대기(probing)를 켠다. 서랍은 그대로 열어 둬 연속 사용이 쉽다. 다시 누르면 취소.
     private func toggleProbing() {
         Haptics.tap()
         if probing { probing = false; return }
         guard tickets > 0, isPlaying else { return }
         probing = true
-        drawerOpen = false
     }
 
     /// 아이템 버튼(공유 비주얼) — 깃발 아이콘 + 남은 개수. 발동 중엔 강조 표시.

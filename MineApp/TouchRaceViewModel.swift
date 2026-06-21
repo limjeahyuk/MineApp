@@ -27,7 +27,8 @@ final class TouchRaceViewModel: ObservableObject {
     /// 파트너가 울린 확성기 화살표(잠시 떴다 사라짐). 보드 뷰가 방향을 그린다.
     @Published private(set) var pings: [Ping] = []
 
-    struct Ping: Identifiable, Equatable { let id = UUID(); let r: Int; let c: Int }
+    /// mine=true면 내가 울린 핑(확인 표시), false면 파트너가 울린 핑(방향 화살표).
+    struct Ping: Identifiable, Equatable { let id = UUID(); let r: Int; let c: Int; var mine = false }
 
     let game = TouchModel(size: 80)
     private let service: MatchService
@@ -60,7 +61,10 @@ final class TouchRaceViewModel: ObservableObject {
         game.onPushReveal     = { [weak self] safe, exploded in self?.service.pushReveal(safe, exploded: exploded) }
         game.onPushFlag       = { [weak self] idx, set in self?.service.pushFlag(idx, set: set) }
         game.onMineHitPenalty = { [weak self] in self?.service.pushFlagPenalty() }
-        game.onMegaphone      = { [weak self] idx in self?.service.pushPing(idx) }
+        game.onMegaphone      = { [weak self] idx in
+            self?.service.pushPing(idx)        // 파트너 화면에 방향 화살표로 알림
+            self?.showPing(idx, mine: true)    // 울린 나에게도 "사이렌을 울렸다" 표시
+        }
         // 자동깃발: 보유 인벤토리에서 채우고 쓸 때마다 영구 차감한다(startShared가 supplier를 읽는다).
         game.autoFlagSupplier = { RankingStore.shared.ownedFlags }
         game.onConsumeAutoFlag = { _ = RankingStore.shared.consumeFlag() }
@@ -141,11 +145,13 @@ final class TouchRaceViewModel: ObservableObject {
         finish(.lose)   // 파트너 이탈 → 함께 도달할 수 없어 종료
     }
 
-    /// 파트너가 확성기에 도달 → 그 위치로 향하는 화살표를 5초간 띄운다.
-    private func showPing(_ index: Int) {
-        let ping = Ping(r: index / game.size, c: index % game.size)
+    /// 확성기 핑을 5초간 띄운다.
+    /// - mine=false: 파트너가 울림 → 그쪽을 가리키는 방향 화살표.
+    /// - mine=true: 내가 울림 → "내가 사이렌을 울렸다"는 확인 배너(방향 화살표 없음).
+    private func showPing(_ index: Int, mine: Bool = false) {
+        let ping = Ping(r: index / game.size, c: index % game.size, mine: mine)
         pings.append(ping)
-        Haptics.tap()
+        if mine { Haptics.notify(.success) } else { Haptics.tap() }
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 5_000_000_000)
             self?.pings.removeAll { $0.id == ping.id }

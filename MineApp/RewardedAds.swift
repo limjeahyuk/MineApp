@@ -46,7 +46,9 @@ final class RewardedAdManager {
     /// SDK 초기화 + 첫 광고 미리 로드. `AppDelegate`에서 앱 시작 시 한 번 호출한다.
     func start() {
         #if canImport(GoogleMobileAds)
-        MobileAds.shared.start { [weak self] _ in
+        print("[AdDiag] start(): SDK 초기화 시작")
+        MobileAds.shared.start { [weak self] status in
+            print("[AdDiag] start(): SDK 초기화 완료 → 첫 광고 로드")
             Task { @MainActor in self?.load() }
         }
         #endif
@@ -59,9 +61,11 @@ final class RewardedAdManager {
         isLoading = true
         Task { @MainActor in
             do {
+                print("[AdDiag] load(): 광고 요청 시작 unit=\(adUnitID)")
                 rewardedAd = try await RewardedAd.load(with: adUnitID, request: Request())
+                print("[AdDiag] load(): 광고 로드 성공 ✅")
             } catch {
-                print("[Ad] 보상형 광고 로드 실패: \(error.localizedDescription)")
+                print("[AdDiag] load(): 광고 로드 실패 ❌ \(error.localizedDescription)")
             }
             isLoading = false
         }

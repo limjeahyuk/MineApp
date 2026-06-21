@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 랭킹 화면 — 난이도별 내 기록(로컬) + 전체 상위 기록(온라인) + 닉네임 편집.
+/// 랭킹 화면 — 난이도별 내 기록(로컬) + 전체 상위 기록(온라인). 닉네임 변경은 '내 정보'에서.
 struct RankingView: View {
     let onClose: () -> Void
 
@@ -8,8 +8,6 @@ struct RankingView: View {
     @State private var difficulty: Difficulty = .beginner
     @State private var onlineByDiff: [Difficulty: [ScoreEntry]] = [:]
     @State private var loadingDiff: Set<Difficulty> = []
-    @State private var editingName = false
-    @State private var draftName = ""
     /// "너에게 닿기를"(협동) 온라인 전체 등수 — 로딩 중·오프라인이면 nil.
     @State private var touchRank: Int? = nil
 
@@ -51,16 +49,6 @@ struct RankingView: View {
             await preloadAll()
             touchRank = await store.touchOnlineRank()
         }
-        .alert("닉네임 변경", isPresented: $editingName) {
-            TextField("닉네임", text: $draftName)
-            Button("저장") {
-                let trimmed = draftName.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty { store.nickname = String(trimmed.prefix(16)) }
-            }
-            Button("취소", role: .cancel) {}
-        } message: {
-            Text("랭킹에 표시될 이름이에요 (최대 16자)")
-        }
     }
 
     // MARK: 헤더
@@ -82,21 +70,16 @@ struct RankingView: View {
                 .foregroundColor(Theme.text)
             Spacer()
 
-            Button {
-                draftName = store.nickname
-                editingName = true
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "person.crop.circle")
-                    Text(store.nickname).lineLimit(1)
-                }
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundColor(gold)
-                .padding(.horizontal, 10)
-                .frame(height: 36)
-                .background(Capsule().fill(Theme.fill))
+            // 내 닉네임 표시(읽기 전용) — 변경은 '내 정보'에서.
+            HStack(spacing: 5) {
+                Image(systemName: "person.crop.circle")
+                Text(store.nickname).lineLimit(1)
             }
-            .buttonStyle(.plain)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundColor(gold)
+            .padding(.horizontal, 10)
+            .frame(height: 36)
+            .background(Capsule().fill(Theme.fill))
         }
         .padding(.horizontal, 16)
     }
