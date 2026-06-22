@@ -28,8 +28,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
             Auth.auth().signInAnonymously()
         }
         #endif
-        // 보상형 광고 SDK 초기화 + 첫 광고 미리 로드(현재 테스트 광고 ID).
-        RewardedAdManager.shared.start()
+        // 인앱결제: 트랜잭션 리스너 시작 + 미완 트랜잭션 지급 + 상품 로드.
+        IAPStore.shared.start()
+        // 보상형 광고 SDK는 ATT 동의 결과를 반영하기 위해 앱 활성화 후(RootView의 .task)에서 시작한다.
         return true
     }
 }
@@ -74,6 +75,11 @@ struct MineAppApp: App {
                     TreasureMultiplayerView(entry: .quick, onClose: {})
                 } else {
                     RootView()
+                        .task {
+                            // 맞춤형 광고용 추적 동의(ATT)를 먼저 받고, 그 결과를 반영해 광고 SDK를 시작한다.
+                            await AppTracking.requestIfNeeded()
+                            RewardedAdManager.shared.start()
+                        }
                 }
             }
                 .task {

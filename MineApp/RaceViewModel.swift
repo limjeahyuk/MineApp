@@ -65,7 +65,7 @@ final class RaceViewModel: ObservableObject {
     }
 
     /// 내 진행률 0~1 = 보드 완료도(열린 안전칸 비율). 두 모드 공통 — 진행바는 "보드가 얼마나 끝났나"를 보여준다.
-    /// (지뢰 대결에서 점수=찾은 지뢰는 별도 숫자로 표시)
+    /// (지뢰 대결에서 점수=차지한 지뢰−오답 깃발은 별도 숫자로 표시)
     var myProgress: Double {
         let total = game.rows * game.cols - game.difficulty.mineCount
         guard total > 0 else { return 0 }
@@ -73,13 +73,13 @@ final class RaceViewModel: ObservableObject {
         return min(1, Double(opened) / Double(total))
     }
 
-    /// 지뢰 대결 모드의 내 점수 = 내가 차지한 지뢰 수(공유 보드)
-    var myScore: Int { game.rule == .score ? game.myMineFlags : game.score }
-    /// 지뢰 대결 모드의 상대 점수 = 상대가 차지한 지뢰 수(공유 보드에서 바로 보임)
-    var opponentScore: Int { game.rule == .score ? game.oppMineFlags : opponent.score }
+    /// 지뢰 대결 모드의 내 점수 = 차지한 지뢰 − 잘못 꽂은 깃발(맞힌 깃발 +1, 틀린 깃발 −1)
+    var myScore: Int { game.rule == .score ? game.myDuelScore : game.score }
+    /// 지뢰 대결 모드의 상대 점수 = 상대 차지 지뢰 − 상대 오답 깃발(공유 보드에서 바로 계산)
+    var opponentScore: Int { game.rule == .score ? game.oppDuelScore : opponent.score }
 
     /// 진행바에 표시할 내 진행률 0~1.
-    /// 스피드 = 보드 완료율(연 안전칸 비율), 지뢰 대결 = 차지한 지뢰 비율(찾은 지뢰 ÷ 전체 지뢰).
+    /// 스피드 = 보드 완료율(연 안전칸 비율), 지뢰 대결 = 점수 비율(점수 ÷ 전체 지뢰, 점수=차지한 지뢰−오답 깃발).
     var myBarProgress: Double {
         game.rule == .score ? mineRatio(myScore) : myProgress
     }

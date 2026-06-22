@@ -54,6 +54,9 @@ final class RankingStore: ObservableObject {
     /// 뽑기로 얻은 '자동깃발' 보유 수. 게임에서 자동깃발을 쓰면 여기서 차감된다(영구 인벤토리).
     /// UserDefaults + (연동 시) 클라우드 백업.
     @Published private(set) var ownedFlags: Int = 0
+    /// 뽑기로 얻은 '확성기' 보유 수. ‘너에게 닿기를’에서 내 위치를 파트너에게 알릴 때 1개씩 쓴다(영구 인벤토리).
+    /// 자동깃발과 같은 방식이지만 협동 모드 전용이라 다른 곳에서는 소비되지 않는다. UserDefaults + (연동 시) 클라우드 백업.
+    @Published private(set) var ownedMegaphones: Int = 0
 
     /// 보상형 광고 하루 최대 시청(=보상) 횟수.
     static let dailyAdLimit = 5
@@ -63,12 +66,15 @@ final class RankingStore: ObservableObject {
     static let startingCoins = 100
     /// 자동깃발 기능 도입 후 첫 실행 시 1회 지급하는 시작 자동깃발(0에서 시작하지 않도록). 튜닝 포인트.
     static let startingFlags = 10
+    /// 확성기 도입 후 첫 실행 시 1회 지급하는 시작 확성기(0에서 시작하지 않도록). 튜닝 포인트.
+    static let startingMegaphones = 5
     /// 뽑기 1회 비용(코인).
     static let drawCost = 30
     /// 황금지뢰 1개 발견 보상(코인).
     static let goldenMineReward = 10
 
-    let deviceId: String
+    /// 기기 고유 ID(내 랭킹 기록 식별용). 계정 삭제 시 새로 발급해 이전 기록과 분리한다.
+    private(set) var deviceId: String
     /// 사용자가 닉네임을 직접 정했는지(머지 시 로컬 우선 판단용). 복원 중 변경은 제외.
     private(set) var nicknameSetByUser = false
     /// 마지막으로 클라우드에 백업한 기기의 deviceId(전적 머지 정책 키).
@@ -97,6 +103,8 @@ final class RankingStore: ObservableObject {
         static let startGranted     = "shop.startGranted"   // 시작 코인 1회 지급 여부
         static let ownedFlags       = "shop.ownedFlags"
         static let starterFlagsGranted = "shop.starterFlagsGranted"   // 시작 자동깃발 1회 지급 여부
+        static let ownedMegaphones  = "shop.ownedMegaphones"
+        static let starterMegaphonesGranted = "shop.starterMegaphonesGranted"   // 시작 확성기 1회 지급 여부
     }
 
     private init() {
@@ -135,6 +143,13 @@ final class RankingStore: ObservableObject {
             ownedFlags += Self.startingFlags
             defaults.set(ownedFlags, forKey: Keys.ownedFlags)
             defaults.set(true, forKey: Keys.starterFlagsGranted)
+        }
+        ownedMegaphones = defaults.integer(forKey: Keys.ownedMegaphones)
+        // 확성기: 도입 후 첫 실행이면 시작 지급을 1회 더해 준다(자동깃발과 동일 패턴).
+        if !defaults.bool(forKey: Keys.starterMegaphonesGranted) {
+            ownedMegaphones += Self.startingMegaphones
+            defaults.set(ownedMegaphones, forKey: Keys.ownedMegaphones)
+            defaults.set(true, forKey: Keys.starterMegaphonesGranted)
         }
         adsWatchedToday = defaults.integer(forKey: Keys.adsWatchedToday)
         adRewardDay     = defaults.string(forKey: Keys.adRewardDay) ?? ""
@@ -230,14 +245,18 @@ final class RankingStore: ObservableObject {
     var canDraw: Bool { coins >= Self.drawCost }
 
     /// 뽑기 1회 — 코인이 충분하면 비용을 차감하고 뽑힌 아이템을 보유에 넣어 돌려준다.
-    /// 코인이 모자라면 아무것도 하지 않고 nil. (지금 풀에는 자동깃발 하나뿐이라 항상 깃발이 나온다)
+    /// 코인이 모자라면 아무것도 하지 않고 nil. 추첨은 `GachaItem.drawPercent` 확률 분포를 따른다
+    /// (상점의 '획득 확률' 표기와 같은 출처).
     func draw() -> GachaItem? {
         guard spendCoins(Self.drawCost) else { return nil }
-        let item = GachaItem.allCases.randomElement()!
+        let item = GachaItem.weightedRandom()
         switch item {
         case .flag:
             ownedFlags += 1
             defaults.set(ownedFlags, forKey: Keys.ownedFlags)
+        case .megaphone:
+            ownedMegaphones += 1
+            defaults.set(ownedMegaphones, forKey: Keys.ownedMegaphones)
         }
         return item
     }
@@ -248,6 +267,16 @@ final class RankingStore: ObservableObject {
         guard ownedFlags > 0 else { return false }
         ownedFlags -= 1
         defaults.set(ownedFlags, forKey: Keys.ownedFlags)
+        backupIfLinked()
+        return true
+    }
+
+    /// 확성기 1개 소비(‘너에게 닿기를’에서 사용). 보유가 있으면 차감·저장·백업 후 true, 없으면 false.
+    @discardableResult
+    func consumeMegaphone() -> Bool {
+        guard ownedMegaphones > 0 else { return false }
+        ownedMegaphones -= 1
+        defaults.set(ownedMegaphones, forKey: Keys.ownedMegaphones)
         backupIfLinked()
         return true
     }
@@ -374,6 +403,7 @@ final class RankingStore: ObservableObject {
             raceWins: raceWins, raceLosses: raceLosses, raceDraws: raceDraws,
             coins: coins,
             ownedFlags: ownedFlags,
+            ownedMegaphones: ownedMegaphones,
             touchBest: touchBest,
             lastSyncedDeviceId: deviceId)
         await backup.save(uid: uid, data: snapshot)
@@ -416,18 +446,21 @@ final class RankingStore: ObservableObject {
             raceDraws  = max(raceDraws, remote.raceDraws)
             coins      = max(coins, remote.coins)
             ownedFlags = max(ownedFlags, remote.ownedFlags)
+            ownedMegaphones = max(ownedMegaphones, remote.ownedMegaphones)
         } else {
             raceWins   += remote.raceWins
             raceLosses += remote.raceLosses
             raceDraws  += remote.raceDraws
             coins      += remote.coins
             ownedFlags += remote.ownedFlags
+            ownedMegaphones += remote.ownedMegaphones
         }
         defaults.set(raceWins, forKey: Keys.wins)
         defaults.set(raceLosses, forKey: Keys.losses)
         defaults.set(raceDraws, forKey: Keys.draws)
         defaults.set(coins, forKey: Keys.coins)
         defaults.set(ownedFlags, forKey: Keys.ownedFlags)
+        defaults.set(ownedMegaphones, forKey: Keys.ownedMegaphones)
 
         // 협동 최고 기록: 기기와 무관하게 "더 빠른(작은) 쪽"을 남긴다(기록은 합산이 아니라 최선값).
         if let remoteTouch = remote.touchBest {
@@ -453,6 +486,53 @@ final class RankingStore: ObservableObject {
         nicknameSetByUser = true
         defaults.set(true, forKey: Keys.nicknameSetByUser)
         defaults.set(nickname, forKey: Keys.nickname)
+    }
+
+    // MARK: - 계정 삭제
+
+    /// 계정 삭제(회원탈퇴) 시 호출 — 로컬의 모든 개인 데이터를 지우고 첫 실행(새 사용자) 상태로 되돌린다.
+    /// 새 기기 ID를 발급해 이전 랭킹 기록과 완전히 분리한다. 클라우드/인증 삭제는 `AccountDeletionService`가 담당.
+    func wipeLocalData() {
+        isRestoring = true
+        defer { isRestoring = false }
+
+        // 새 기기 ID 발급(이전 랭킹 기록과 분리)
+        let newId = UUID().uuidString
+        defaults.set(newId, forKey: Keys.deviceId)
+        deviceId = newId
+
+        // 닉네임 초기화(자동 생성명으로)
+        nickname = RankingStore.randomName()      // didSet은 isRestoring으로 가드됨 → 아래에서 수동 저장
+        nicknameSetByUser = false
+        defaults.set(nickname, forKey: Keys.nickname)
+        defaults.set(false, forKey: Keys.nicknameSetByUser)
+
+        // 기록·전적
+        localRecords = []
+        persist()
+        raceWins = 0; raceLosses = 0; raceDraws = 0
+        defaults.set(0, forKey: Keys.wins)
+        defaults.set(0, forKey: Keys.losses)
+        defaults.set(0, forKey: Keys.draws)
+        touchBest = nil
+        defaults.set(0, forKey: Keys.touchBest)
+
+        // 경제(코인·아이템) — 새 사용자 시작 지급으로 리셋
+        coins = Self.startingCoins
+        defaults.set(coins, forKey: Keys.coins)
+        defaults.set(true, forKey: Keys.startGranted)
+        ownedFlags = Self.startingFlags
+        defaults.set(ownedFlags, forKey: Keys.ownedFlags)
+        defaults.set(true, forKey: Keys.starterFlagsGranted)
+        ownedMegaphones = Self.startingMegaphones
+        defaults.set(ownedMegaphones, forKey: Keys.ownedMegaphones)
+        defaults.set(true, forKey: Keys.starterMegaphonesGranted)
+
+        // 광고/동기화 상태
+        adsWatchedToday = 0
+        defaults.set(0, forKey: Keys.adsWatchedToday)
+        lastSyncedDeviceId = ""
+        defaults.set("", forKey: Keys.lastSyncedDeviceId)
     }
 
     // MARK: - 내부
@@ -596,6 +676,7 @@ struct UserBackupData {
     var raceDraws: Int
     var coins: Int
     var ownedFlags: Int            // 보유 자동깃발 수.
+    var ownedMegaphones: Int       // 보유 확성기 수(‘너에게 닿기를’ 전용).
     var touchBest: Int?            // "너에게 닿기를"(협동) 최고 기록(초). 없으면 nil.
     var lastSyncedDeviceId: String
 }
@@ -627,6 +708,7 @@ final class UserBackupService {
                 "raceDraws": data.raceDraws,
                 "coins": data.coins,
                 "ownedFlags": data.ownedFlags,
+                "ownedMegaphones": data.ownedMegaphones,
                 "touchBest": data.touchBest ?? 0,   // 0 = 미기록(로드 시 nil로 환원)
                 "lastSyncedDeviceId": data.lastSyncedDeviceId,
                 "schemaVersion": Self.schemaVersion,
@@ -664,6 +746,7 @@ final class UserBackupService {
                 raceDraws: (d["raceDraws"] as? NSNumber)?.intValue ?? 0,
                 coins: (d["coins"] as? NSNumber)?.intValue ?? 0,
                 ownedFlags: (d["ownedFlags"] as? NSNumber)?.intValue ?? 0,
+                ownedMegaphones: (d["ownedMegaphones"] as? NSNumber)?.intValue ?? 0,
                 touchBest: touch > 0 ? touch : nil,
                 lastSyncedDeviceId: d["lastSyncedDeviceId"] as? String ?? "")
         } catch {

@@ -1,5 +1,5 @@
 {
-  "originHash" : "9f794fb26a5ff1d178b451cb9f4a9e728b2723629d73a701f122f34a64929ca0",
+  "originHash" : "1e1c7e60582e8f4992793669f6e300bfc8a82beeebe9fddab02512fe34f24bc8",
   "pins" : [
     {
       "identity" : "abseil-cpp-binary",
@@ -148,7 +148,7 @@
     {
       "identity" : "swift-package-manager-google-mobile-ads",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/googleads/swift-package-manager-google-mobile-ads",
+      "location" : "https://github.com/googleads/swift-package-manager-google-mobile-ads.git",
       "state" : {
         "revision" : "166a2dcff33c893b22e4bfccbbdd0ed00a248c24",
         "version" : "13.5.0"

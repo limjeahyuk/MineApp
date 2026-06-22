@@ -520,7 +520,7 @@ final class BotMatchService: MatchService {
         let total = model.rows * model.cols - model.difficulty.mineCount
         let progress = total > 0 ? min(1, Double(openedSafe) / Double(total)) : 0
         onOpponent?(OpponentStatus(progress: progress, phase: .playing,
-                                   elapsed: model.elapsed, score: model.myMineFlags))
+                                   elapsed: model.elapsed, score: model.myDuelScore))
     }
 
     // MARK: 봇 보조 — 후보 칸 찾기

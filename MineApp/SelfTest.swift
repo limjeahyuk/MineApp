@@ -174,6 +174,45 @@ enum SelfTest {
         }
         check(cw.state == .won, "합동: 모든 안전 칸 열면 함께 승리")
 
+        // ── 지뢰 대결(score): 점수 = 차지한 지뢰(맞힌 깃발 +1) − 틀린 깃발(−1) ──────────
+        print("\n[지뢰 대결] 점수 = 맞힌 깃발 +1 / 틀린 깃발 −1")
+        let dg = GameModel(); dg.difficulty = .beginner
+        dg.startSeededGame(seed: 0xD0E1, safeR: 4, safeC: 4, rule: .score, shared: true)
+        check(dg.state == .playing, "대결: 시작 playing")
+        check(dg.myDuelScore == 0 && dg.oppDuelScore == 0, "대결: 시작 점수 0:0")
+
+        // 내가 지뢰에 깃발 → 차지(+1)
+        var dMine: (Int, Int)?
+        findDMine: for r in 0..<dg.rows {
+            for c in 0..<dg.cols where dg.grid[r][c].isMine && !dg.grid[r][c].isRevealed {
+                dMine = (r, c); break findDMine
+            }
+        }
+        if let (mr, mc) = dMine {
+            dg.toggleFlag(mr, mc)
+            check(dg.myMineFlags == 1 && dg.myDuelScore == 1, "대결: 지뢰에 깃발 → 내 점수 +1")
+        } else { check(false, "대결: 지뢰 칸을 못 찾음") }
+
+        // 내가 안전 칸에 깃발(오답) → −1 (순점수 다시 0)
+        func freshSafe() -> (Int, Int)? {
+            for r in 0..<dg.rows {
+                for c in 0..<dg.cols where !dg.grid[r][c].isMine && !dg.grid[r][c].isRevealed && dg.grid[r][c].flagOwner == nil {
+                    return (r, c)
+                }
+            }
+            return nil
+        }
+        if let (sr, sc) = freshSafe() {
+            dg.toggleFlag(sr, sc)
+            check(dg.myWrongFlags == 1 && dg.myDuelScore == 0, "대결: 안전칸 오답 깃발 → 내 점수 −1(순 0)")
+        } else { check(false, "대결: 안전 칸을 못 찾음") }
+
+        // 상대가 안전 칸에 깃발(오답) → 상대 점수 −1 (공유 보드에서 바로 계산)
+        if let (or, oc) = freshSafe() {
+            dg.applySharedState(SharedBoardState(oppFlags: [or * dg.cols + oc]))
+            check(dg.oppWrongFlags == 1 && dg.oppDuelScore == -1, "대결: 상대 오답 깃발 → 상대 점수 −1")
+        } else { check(false, "대결: 상대용 안전 칸을 못 찾음") }
+
         // ── 자동깃발(아이템): 숫자칸 주변 지뢰에 깃발, 차감/충전, 잘못된 대상 거부 ──────────
         print("\n[자동깃발] 숫자칸 주변 지뢰 자동 깃발 아이템")
         let nb8 = [(-1,-1),(-1,0),(-1,1),(0,-1),(0,1),(1,-1),(1,0),(1,1)]
@@ -249,6 +288,52 @@ enum SelfTest {
         zinv = 2                  // 보유를 다시 채우면 새 판에서 반영된다
         z.newGame()
         check(z.autoFlagTickets == 2, "새 판 → 현재 보유 인벤토리(2개) 반영")
+
+        // ── 확성기(아이템): 너에게 닿기를 전용 — 내 최근 위치를 파트너에게 핑 ──────────
+        print("\n[확성기] 너에게 닿기를 전용 위치 알림 아이템")
+        var minv = 2
+        let tm = TouchModel(size: 80)
+        tm.megaphoneSupplier = { minv }
+        tm.onConsumeMegaphone = { minv -= 1 }
+        var pinged: [Int] = []
+        tm.onMegaphone = { idx in pinged.append(idx) }
+        tm.startShared(seed: 0xBEEF, asHost: true)   // supplier 주입 후 새 판 → 티켓 충전
+        check(tm.megaphoneTickets == 2, "확성기: 새 판 티켓 = 보유 인벤토리(2개)")
+        check(tm.state == .playing, "확성기: 시작 playing")
+
+        // 시작 직후엔 아직 손수 연 칸이 없으니 내 시작점을 알린다
+        let mUse1 = tm.useMegaphone()
+        let startIdx = tm.myStart.0 * tm.size + tm.myStart.1
+        check(mUse1, "확성기: 사용 성공")
+        check(tm.megaphoneTickets == 1 && minv == 1, "확성기: 티켓·보유 1 차감")
+        check(pinged.last == startIdx, "확성기: 시작 직후엔 내 시작점을 핑")
+
+        // 칸을 열면 '가장 최근에 연 칸'으로 핑 위치가 갱신된다
+        var mFront: (Int, Int)?
+        findMFront: for r in 0..<tm.size {
+            for c in 0..<tm.size where !tm.grid[r][c].isRevealed && !tm.grid[r][c].isMine && tm.isFrontier(r, c) {
+                mFront = (r, c); break findMFront
+            }
+        }
+        if let (fr, fc) = mFront {
+            tm.tap(fr, fc)
+            let used2 = tm.useMegaphone()
+            check(used2, "확성기: 두 번째 사용 성공")
+            check(pinged.last == fr * tm.size + fc, "확성기: 가장 최근에 연 칸으로 핑 갱신")
+            check(tm.megaphoneTickets == 0 && minv == 0, "확성기: 소진(티켓·보유 0)")
+        } else {
+            check(false, "확성기: 진행할 프런티어 칸을 못 찾음")
+        }
+
+        // 소진되면 더는 못 쓰고 핑도 안 나간다
+        let pingsBefore = pinged.count
+        check(!tm.useMegaphone(), "확성기: 티켓 0개면 사용 불가(false)")
+        check(pinged.count == pingsBefore, "확성기: 소진 후엔 핑이 더 안 나감")
+
+        // 새 판에서 현재 보유 인벤토리만큼 다시 충전된다
+        minv = 3
+        tm.startShared(seed: 0xBEEF, asHost: true)
+        check(tm.megaphoneTickets == 3, "확성기: 새 판 → 현재 보유 인벤토리(3개) 반영")
 
         // ── 시드 판: 판 코드 (왕복 / 재현성 / 거부) ──────────
         print("\n[시드 판] 판 코드")

@@ -286,7 +286,7 @@ struct StartView: View {
                 showShop = true
             } label: {
                 HStack(spacing: 7) {
-                    Text("🪙").font(.system(size: 15))
+                    GoldenMineIcon(size: 17)
                     Text(store.coins.formatted())
                         .font(.system(size: 15, weight: .bold, design: .rounded))
                         .foregroundColor(Theme.text)
@@ -826,6 +826,12 @@ private struct ProfileView: View {
     @State private var editingName = false
     /// 닉네임 변경 입력값.
     @State private var draftName = ""
+    /// 계정 삭제 확인 알럿 표시.
+    @State private var showDeleteConfirm = false
+    /// 계정 삭제 진행 중.
+    @State private var deleting = false
+    /// 계정 삭제 오류 메시지(있으면 알럿 표시).
+    @State private var deleteError: String?
 
     private let sheetBackground = Theme.surface
 
@@ -837,6 +843,7 @@ private struct ProfileView: View {
                     walletSection
                     recordList
                     accountSection
+                    dangerSection
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 20)
@@ -875,15 +882,20 @@ private struct ProfileView: View {
                 Spacer()
             }
             HStack(spacing: 10) {
-                walletChip(emoji: "🪙", label: "코인", value: store.coins.formatted())
-                walletChip(emoji: "🚩", label: "자동깃발", value: "\(store.ownedFlags)")
+                walletChip(label: "코인", value: store.coins.formatted()) {
+                    GoldenMineIcon(size: 24)
+                }
+                walletChip(label: "자동깃발", value: "\(store.ownedFlags)") {
+                    Text("🚩").font(.system(size: 22))
+                }
             }
         }
     }
 
-    private func walletChip(emoji: String, label: String, value: String) -> some View {
+    private func walletChip<Icon: View>(label: String, value: String,
+                                        @ViewBuilder icon: () -> Icon) -> some View {
         HStack(spacing: 10) {
-            Text(emoji).font(.system(size: 22))
+            icon()
             VStack(alignment: .leading, spacing: 2) {
                 Text(value)
                     .font(.system(size: 17, weight: .heavy, design: .rounded))
@@ -1049,6 +1061,69 @@ private struct ProfileView: View {
         Task {
             await apply(googleAuth.signIn())
             linking = false
+        }
+    }
+
+    // MARK: 계정 삭제 (회원탈퇴)
+
+    /// 위험 영역 — 계정과 모든 데이터를 영구 삭제(App Store 필수 기능).
+    private var dangerSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Divider().padding(.vertical, 6)
+            Button(role: .destructive) {
+                Haptics.tap()
+                showDeleteConfirm = true
+            } label: {
+                HStack(spacing: 8) {
+                    if deleting {
+                        ProgressView().controlSize(.small).tint(.red)
+                    } else {
+                        Image(systemName: "trash")
+                            .font(.system(size: 15, weight: .semibold))
+                    }
+                    Text(deleting ? "삭제 중…" : "계정 삭제")
+                        .font(.system(size: 15, weight: .semibold))
+                }
+                .foregroundColor(.red)
+                .frame(maxWidth: .infinity)
+                .frame(height: 48)
+                .background(RoundedRectangle(cornerRadius: 12).fill(Color.red.opacity(0.10)))
+            }
+            .buttonStyle(.plain)
+            .disabled(deleting)
+            Text("계정과 모든 기록·전적·코인·아이템이 영구 삭제되며 되돌릴 수 없어요.")
+                .font(.system(size: 11))
+                .foregroundColor(Theme.textTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .alert("계정을 삭제할까요?", isPresented: $showDeleteConfirm) {
+            Button("삭제", role: .destructive) { performDelete() }
+            Button("취소", role: .cancel) {}
+        } message: {
+            Text("계정과 모든 데이터(닉네임·기록·전적·코인·아이템)가 영구 삭제됩니다. 이 작업은 되돌릴 수 없어요.")
+        }
+        .alert("알림", isPresented: Binding(
+            get: { deleteError != nil },
+            set: { if !$0 { deleteError = nil } }
+        )) {
+            Button("확인", role: .cancel) {}
+        } message: {
+            Text(deleteError ?? "")
+        }
+    }
+
+    /// 계정 삭제 실행 — 연동 계정이면 본인 확인을 거친다. 성공하면 시트를 닫고 새 상태로 복귀.
+    private func performDelete() {
+        deleting = true
+        Task {
+            do {
+                try await AccountDeletionService.shared.deleteAccount()
+                deleting = false
+                onClose()
+            } catch {
+                deleting = false
+                deleteError = error.localizedDescription
+            }
         }
     }
 

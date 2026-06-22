@@ -1,0 +1,85 @@
+{
+  "appPolicies" : {
+    "eula" : "",
+    "policies" : [
+      {
+        "locale" : "ko_KR",
+        "policyText" : "",
+        "policyURL" : ""
+      }
+    ]
+  },
+  "identifier" : "5B2E7A10",
+  "nonRenewingSubscriptions" : [],
+  "products" : [
+    {
+      "displayPrice" : "1100",
+      "familyShareable" : false,
+      "internalID" : "1000000001",
+      "localizations" : [
+        {
+          "description" : "코인 100개",
+          "displayName" : "한 줌",
+          "locale" : "ko_KR"
+        }
+      ],
+      "productID" : "coins.handful",
+      "referenceName" : "한 줌 (코인 100)",
+      "type" : "Consumable"
+    },
+    {
+      "displayPrice" : "3300",
+      "familyShareable" : false,
+      "internalID" : "1000000002",
+      "localizations" : [
+        {
+          "description" : "코인 500개 + 보너스 50",
+          "displayName" : "주머니",
+          "locale" : "ko_KR"
+        }
+      ],
+      "productID" : "coins.pouch",
+      "referenceName" : "주머니 (코인 550)",
+      "type" : "Consumable"
+    },
+    {
+      "displayPrice" : "6600",
+      "familyShareable" : false,
+      "internalID" : "1000000003",
+      "localizations" : [
+        {
+          "description" : "코인 1200개 + 보너스 200",
+          "displayName" : "한 자루",
+          "locale" : "ko_KR"
+        }
+      ],
+      "productID" : "coins.sack",
+      "referenceName" : "한 자루 (코인 1400)",
+      "type" : "Consumable"
+    },
+    {
+      "displayPrice" : "15000",
+      "familyShareable" : false,
+      "internalID" : "1000000004",
+      "localizations" : [
+        {
+          "description" : "코인 3000개 + 보너스 800",
+          "displayName" : "보물 상자",
+          "locale" : "ko_KR"
+        }
+      ],
+      "productID" : "coins.chest",
+      "referenceName" : "보물 상자 (코인 3800)",
+      "type" : "Consumable"
+    }
+  ],
+  "settings" : {
+    "_failTransactionsEnabled" : false,
+    "_storeKitErrors" : []
+  },
+  "subscriptionGroups" : [],
+  "version" : {
+    "major" : 3,
+    "minor" : 0
+  }
+}

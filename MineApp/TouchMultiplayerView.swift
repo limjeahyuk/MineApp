@@ -37,13 +37,15 @@ struct TouchMultiplayerView: View {
             case .searching: searchingView
             case .racing, .finished: raceView
             }
-            // 자동깃발 아이템 — 80×80 큰 보드라 오른쪽 엣지 서랍으로.
+            // 아이템 서랍(우측 엣지) — 자동깃발 + 확성기(협동 전용)를 같은 서랍에 담는다.
             if vm.flow == .racing {
                 AutoFlagDock(tickets: vm.game.autoFlagTickets,
                              isPlaying: vm.game.state == .playing && !vm.game.stunned,
                              usesEdgeDrawer: true,
                              probing: $probing,
-                             drawerBottomPadding: 40)
+                             drawerBottomPadding: 40,
+                             megaphoneTickets: vm.game.megaphoneTickets,
+                             onMegaphone: { vm.game.useMegaphone() })
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             }
             if vm.flow == .finished, let result = vm.result {

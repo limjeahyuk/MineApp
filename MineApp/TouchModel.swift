@@ -13,7 +13,9 @@ import Combine
 /// - 안개(fog): 내가 연 칸 기준 체비셰프 거리 fogRadius(3) 안만 보이고 그 밖은 구름.
 ///   상대 칸/깃발이 내 안개 안에 들어오면 보임 → "근처에 누가 왔다"를 알아챈다.
 /// - 지뢰를 밟으면 1.5초 기절 + 파트너의 깃발 1개를 무작위로 제거(닫힌 칸 복귀).
-/// - 확성기 5개: 도달하면 파트너 화면에 "여기서 울렸다" 방향 화살표를 잠깐 띄울 수 있다.
+/// - 확성기 칸 5개: 도달하면 파트너 화면에 "여기서 울렸다" 방향 화살표를 잠깐 띄운다(보드에 박힌 고정 위치).
+/// - 확성기 아이템(상점 인벤토리): 원할 때 버튼으로 발동해 **내가 가장 최근에 연 칸**을 파트너에게 핑한다.
+///   보드 칸 확성기와 같은 핑 인프라(onMegaphone)를 쓰지만 트리거가 "버튼"이고 협동 모드 전용이다.
 @MainActor
 final class TouchModel: ObservableObject {
 
@@ -56,6 +58,10 @@ final class TouchModel: ObservableObject {
     var autoFlagSupplier: () -> Int = { 0 }
     /// 자동깃발 1개를 실제로 썼을 때 호출 — 상점 인벤토리에서 영구 차감용.
     var onConsumeAutoFlag: (() -> Void)?
+    /// 새 판 시작 시 확성기 보유 수를 가져온다(상점 인벤토리 연결). 미주입 시 0.
+    var megaphoneSupplier: () -> Int = { 0 }
+    /// 확성기 1개를 실제로 썼을 때 호출 — 상점 인벤토리에서 영구 차감용.
+    var onConsumeMegaphone: (() -> Void)?
 
     private var pendingSafe: [Int] = []
     private var pendingExploded: [Int] = []
@@ -68,7 +74,12 @@ final class TouchModel: ObservableObject {
     @Published private(set) var minesHit = 0
     @Published private(set) var revealedCount = 0
     @Published private(set) var autoFlagTickets = 0   // 자동깃발 아이템 남은 횟수(보유 인벤토리에서 채움)
+    @Published private(set) var megaphoneTickets = 0  // 확성기 아이템 남은 횟수(보유 인벤토리에서 채움)
     @Published private(set) var blasts: [Blast] = []
+
+    /// 내가 가장 최근에 연(또는 코드한) 칸 = 확성기 아이템이 파트너에게 알리는 "내 현재 위치".
+    /// 새 판에선 내 시작점으로 둔다(아직 아무것도 안 열었어도 위치를 알릴 수 있게).
+    private(set) var lastOpened = (0, 0)
 
     struct Blast: Identifiable, Equatable { let id = UUID(); let r: Int; let c: Int }
 
@@ -103,6 +114,8 @@ final class TouchModel: ObservableObject {
         generate(starts: (a, b), using: &rng)
         elapsed = 0; minesHit = 0; revealedCount = 0
         autoFlagTickets = autoFlagSupplier()   // 새 판 → 보유 자동깃발 인벤토리에서 채운다
+        megaphoneTickets = megaphoneSupplier() // 새 판 → 보유 확성기 인벤토리에서 채운다
+        lastOpened = myStart                   // 아직 손수 연 칸이 없으면 내 시작점이 "내 위치"
         blasts.removeAll(); stunned = false
         pendingSafe.removeAll(); pendingExploded.removeAll(); pendingMegaphones.removeAll()
         state = .playing
@@ -229,6 +242,7 @@ final class TouchModel: ObservableObject {
             hitMine(r, c)
             return
         }
+        lastOpened = (r, c)   // 확성기가 가리킬 "내 현재 위치"를 방금 연 칸으로 갱신
         pendingSafe.removeAll(); pendingExploded.removeAll(); pendingMegaphones.removeAll()
         let met = revealFlood(r, c, owner: .me)
         flushPush(); flushMegaphones()
@@ -249,6 +263,7 @@ final class TouchModel: ObservableObject {
             else if !n.isRevealed { covered.append((r + dr, c + dc)) }
         }
         guard satisfied == cell.adjacent, !covered.isEmpty else { return }
+        lastOpened = (r, c)   // 코드한 숫자칸을 "내 현재 위치"로 갱신
         pendingSafe.removeAll(); pendingExploded.removeAll(); pendingMegaphones.removeAll()
         var hitMineFlag = false
         var met = false
@@ -315,6 +330,21 @@ final class TouchModel: ObservableObject {
             grid[nr][nc].isFlagged = true
             onPushFlag?(nr * size + nc, true)   // 파트너 안개에 "여기 지뢰" 신호로 동기화
         }
+        Haptics.tap()
+        return true
+    }
+
+    // MARK: - 확성기(아이템)
+
+    /// 확성기 — 내가 가장 최근에 연 칸(lastOpened) 위치를 파트너에게 핑으로 알린다("나 여기 있어").
+    /// 보드 칸 확성기와 같은 onMegaphone 인프라를 쓰지만 트리거가 버튼이라 위치 선택이 필요 없다.
+    /// 보유 티켓이 있을 때만 발동하고, 발동하면 티켓 1개를 쓰고 true. 없으면 소비하지 않고 false.
+    @discardableResult
+    func useMegaphone() -> Bool {
+        guard state == .playing, !stunned, megaphoneTickets > 0 else { return false }
+        megaphoneTickets -= 1
+        onConsumeMegaphone?()                          // 보유 인벤토리에서도 1개 영구 차감
+        onMegaphone?(lastOpened.0 * size + lastOpened.1)   // 파트너 화면에 방향 화살표 핑
         Haptics.tap()
         return true
     }

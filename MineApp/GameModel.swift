@@ -205,6 +205,18 @@ final class GameModel: ObservableObject {
     var oppMineFlags: Int {
         grid.reduce(0) { $0 + $1.lazy.filter { $0.isMine && $0.flagOwner == .opponent }.count }
     }
+    /// 지뢰 대결: 내가 잘못 꽂은 깃발 수(지뢰가 아닌 칸 — 점수에서 −1)
+    var myWrongFlags: Int {
+        grid.reduce(0) { $0 + $1.lazy.filter { $0.isFlagged && !$0.isMine && $0.flagOwner == .me }.count }
+    }
+    /// 지뢰 대결: 상대가 잘못 꽂은 깃발 수(지뢰가 아닌 칸 — 상대 점수에서 −1) — 공유 보드에서 바로 보인다
+    var oppWrongFlags: Int {
+        grid.reduce(0) { $0 + $1.lazy.filter { $0.isFlagged && !$0.isMine && $0.flagOwner == .opponent }.count }
+    }
+    /// 지뢰 대결 내 점수 = 차지한 지뢰(맞힌 깃발 +1) − 잘못 꽂은 깃발(−1)
+    var myDuelScore: Int { myMineFlags - myWrongFlags }
+    /// 지뢰 대결 상대 점수 = 상대 차지 지뢰 − 상대 오답 깃발 (공유 보드에서 바로 계산)
+    var oppDuelScore: Int { oppMineFlags - oppWrongFlags }
     /// 지뢰 대결: 해소된 지뢰 수(누군가 차지 + 실수로 열린 지뢰). 전부 해소되면 보드 종료.
     private var resolvedMines: Int {
         grid.reduce(0) { $0 + $1.lazy.filter { $0.isMine && ($0.isFlagged || $0.exploded) }.count }

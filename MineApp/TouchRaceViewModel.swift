@@ -68,6 +68,9 @@ final class TouchRaceViewModel: ObservableObject {
         // 자동깃발: 보유 인벤토리에서 채우고 쓸 때마다 영구 차감한다(startShared가 supplier를 읽는다).
         game.autoFlagSupplier = { RankingStore.shared.ownedFlags }
         game.onConsumeAutoFlag = { _ = RankingStore.shared.consumeFlag() }
+        // 확성기: 자동깃발과 동일하게 보유 인벤토리에서 채우고 쓸 때마다 영구 차감한다(협동 전용).
+        game.megaphoneSupplier = { RankingStore.shared.ownedMegaphones }
+        game.onConsumeMegaphone = { _ = RankingStore.shared.consumeMegaphone() }
         service.onRemoteBoard = { [weak self] board in self?.game.applyRemote(board) }
         service.onFlagPenalty = { [weak self] in self?.game.dropRandomFlag() }
         service.onPing        = { [weak self] idx in self?.showPing(idx) }

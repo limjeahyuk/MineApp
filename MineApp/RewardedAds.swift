@@ -14,20 +14,29 @@ import GoogleMobileAds
 ///  - GoogleMobileAds 패키지가 없으면(`canImport` 실패) 모든 메서드는 무동작/`false`를 반환한다.
 ///    이때 호출부(`ShopView`)는 기존 시뮬레이션 광고(`RewardedAdView`)로 자연스럽게 폴백한다.
 ///
-/// 출시 전 할 일
-///  - `adUnitID`를 실제 AdMob 보상형 광고 단위 ID로 교체.
-///  - `Info.plist`의 `GADApplicationIdentifier`를 실제 앱 ID로 교체.
+/// 광고 ID (실제 적용됨)
+///  - 앱 ID: `Info.plist`의 `GADApplicationIdentifier`(실제 ID).
+///  - 광고 단위 ID: 개발(DEBUG)=테스트, 출시(Release)=실제(`liveAdUnitID`)로 자동 분기.
 @MainActor
-final class RewardedAdManager {
+final class RewardedAdManager: NSObject {
     static let shared = RewardedAdManager()
-    private init() {}
+    private override init() { super.init() }
 
     /// Google 공식 테스트 보상형 광고 단위 ID.
-    /// 테스트 ID는 계정 승인 없이 항상 광고가 차므로 바로 동작 확인이 가능하다.
+    /// 테스트 ID는 계정 승인 없이 항상 광고가 차고, 내 AdMob 계정에 무효 트래픽을 남기지 않는다.
     static let testAdUnitID = "ca-app-pub-3940256099942544/1712485313"
 
-    /// 현재 사용할 광고 단위 ID. 실제 ID가 생기면 여기만 바꾸면 된다.
+    /// 실제 보상형 광고 단위 ID(AdMob).
+    static let liveAdUnitID = "ca-app-pub-9773018240020529/7768066534"
+
+    /// 현재 사용할 광고 단위 ID.
+    /// 개발(DEBUG)에선 테스트 광고를 써 계정 정지 위험(자기 광고 클릭 등)을 피하고,
+    /// 출시(Release) 빌드에선 실제 광고를 쓴다.
+    #if DEBUG
     var adUnitID = RewardedAdManager.testAdUnitID
+    #else
+    var adUnitID = RewardedAdManager.liveAdUnitID
+    #endif
 
     #if canImport(GoogleMobileAds)
     private var rewardedAd: RewardedAd?
@@ -82,13 +91,22 @@ final class RewardedAdManager {
     @discardableResult
     func present(onReward: @escaping () -> Void) -> Bool {
         #if canImport(GoogleMobileAds)
-        guard let ad = rewardedAd, let rootVC = Self.rootViewController else { return false }
+        guard let ad = rewardedAd else {
+            print("[AdDiag] present(): 광고 미준비(rewardedAd=nil) → 폴백(false)")
+            return false
+        }
+        guard let rootVC = Self.rootViewController else {
+            print("[AdDiag] present(): rootViewController 못 찾음 → 폴백(false)")
+            return false
+        }
+        print("[AdDiag] present(): 광고 표시 시도 rootVC=\(type(of: rootVC)) alreadyPresenting=\(rootVC.presentedViewController != nil)")
         rewardedAd = nil   // 1회용 — 소비
+        ad.fullScreenContentDelegate = self   // 표시 성공/실패를 로그로 추적
         ad.present(from: rootVC) {
             // adReward에 지급 단위/수량이 들어오지만, 코인 지급은 앱 내부 규칙을 따른다.
+            print("[AdDiag] present(): 보상 콜백 호출됨(끝까지 시청) ✅")
             onReward()
         }
-        load()             // 다음 광고 미리 로드
         return true
         #else
         return false
@@ -96,11 +114,44 @@ final class RewardedAdManager {
     }
 
     /// 전면 광고를 띄울 최상위 ViewController(현재 활성 키 윈도우 기준).
+    ///
+    /// 상점(`ShopView`)은 홈에서 `.sheet`로 떠 있으므로, 윈도우의 `rootViewController`는
+    /// "이미 시트를 띄우는 중"인 상태다. 그 위에 광고를 다시 present하면 iOS가 막아
+    /// (그리고 delegate가 없으면 조용히) 실패한다. 따라서 `presentedViewController` 체인을
+    /// 끝까지 타고 올라가 **현재 화면에 실제로 보이는 최상위 VC**를 반환한다.
     private static var rootViewController: UIViewController? {
-        UIApplication.shared.connectedScenes
+        let scene = UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
-            .first { $0.activationState == .foregroundActive }?
-            .windows.first { $0.isKeyWindow }?
-            .rootViewController
+            .first { $0.activationState == .foregroundActive }
+        // 키 윈도우가 일시적으로 안 잡히는 순간을 대비해 첫 윈도우로 폴백.
+        let keyWindow = scene?.windows.first { $0.isKeyWindow } ?? scene?.windows.first
+        var top = keyWindow?.rootViewController
+        while let presented = top?.presentedViewController {
+            top = presented
+        }
+        return top
     }
 }
+
+#if canImport(GoogleMobileAds)
+/// 전체화면 광고의 표시 생애주기 추적.
+/// delegate가 없으면 표시 실패가 에러 한 줄 없이 묻히므로, 진단·다음 광고 재로딩을 위해 둔다.
+extension RewardedAdManager: FullScreenContentDelegate {
+    /// 광고가 실제로 화면에 떴다. (여기까지 왔는데 화면이 비면 렌더링 문제)
+    func adWillPresentFullScreenContent(_ ad: FullScreenPresentingAd) {
+        print("[AdDiag] delegate: 광고가 화면에 떴음 ✅ (adWillPresent)")
+    }
+
+    /// 표시 자체가 실패. 사유(error)가 핵심 단서.
+    func ad(_ ad: FullScreenPresentingAd, didFailToPresentFullScreenContentWithError error: Error) {
+        print("[AdDiag] delegate: 표시 실패 ❌ \(error.localizedDescription)")
+        load()   // 다음 기회를 위해 새 광고 준비
+    }
+
+    /// 광고가 닫혔다 → 다음 노출용 광고를 미리 로드.
+    func adDidDismissFullScreenContent(_ ad: FullScreenPresentingAd) {
+        print("[AdDiag] delegate: 광고 닫힘 → 다음 광고 로드")
+        load()
+    }
+}
+#endif
