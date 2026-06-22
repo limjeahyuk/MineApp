@@ -48,7 +48,11 @@ final class RewardedAdManager {
         #if canImport(GoogleMobileAds)
         print("[AdDiag] start(): SDK 초기화 시작")
         MobileAds.shared.start { [weak self] status in
-            print("[AdDiag] start(): SDK 초기화 완료 → 첫 광고 로드")
+            let adapters = status.adapterStatusesByClassName
+            for (name, s) in adapters {
+                print("[AdDiag] adapter \(name): state=\(s.state.rawValue) \(s.description)")
+            }
+            print("[AdDiag] start(): SDK 초기화 완료(adapters=\(adapters.count)) → 첫 광고 로드")
             Task { @MainActor in self?.load() }
         }
         #endif
