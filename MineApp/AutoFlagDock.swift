@@ -17,6 +17,12 @@ struct AutoFlagDock: View {
     var megaphoneTickets: Int? = nil
     /// 확성기 버튼을 눌렀을 때 — 내 위치를 파트너에게 핑(호출부가 game.useMegaphone 연결).
     var onMegaphone: (() -> Void)? = nil
+    /// 변환기 아이템 남은 수 — nil이면 변환기 항목 없음. 값이 있으면 같은 도크에 변환기 버튼을 함께 넣는다.
+    var converterTickets: Int? = nil
+    /// 변환기 버튼을 눌렀을 때 — 3초간 변환을 켠다(호출부가 game.useConverter 연결).
+    var onConverter: (() -> Void)? = nil
+    /// 변환기가 지금 활성(3초 카운트다운 중)인지 — 버튼을 강조 표시한다.
+    var converterActive: Bool = false
 
     @State private var drawerOpen = false
     @State private var drawerOffsetY: CGFloat = 0       // 손잡이 세로 위치(드래그로 이동, 0=가운데)
@@ -24,11 +30,13 @@ struct AutoFlagDock: View {
 
     private let itemAccent = Color(red: 0.58, green: 0.42, blue: 0.96)   // 자동깃발 보라
     private let megaphoneAccent = Color(red: 0.95, green: 0.78, blue: 0.30)   // 확성기 골드
+    private let converterAccent = Color(red: 0.20, green: 0.72, blue: 0.55)   // 변환기 에메랄드
 
     private var disabled: Bool { tickets <= 0 || !isPlaying }
     private var megaphoneDisabled: Bool { (megaphoneTickets ?? 0) <= 0 || !isPlaying }
-    /// 손잡이 강조색 판단 — 자동깃발·확성기 중 하나라도 쓸 수 있으면 강조.
-    private var anyItemReady: Bool { isPlaying && (tickets > 0 || (megaphoneTickets ?? 0) > 0) }
+    private var converterDisabled: Bool { (converterTickets ?? 0) <= 0 || !isPlaying }
+    /// 손잡이 강조색 판단 — 자동깃발·확성기·변환기 중 하나라도 쓸 수 있으면 강조.
+    private var anyItemReady: Bool { isPlaying && (tickets > 0 || (megaphoneTickets ?? 0) > 0 || (converterTickets ?? 0) > 0) }
 
     var body: some View {
         if usesEdgeDrawer {
@@ -119,11 +127,57 @@ struct AutoFlagDock: View {
         .animation(.easeInOut(duration: 0.15), value: count)
     }
 
-    /// 초급·중급: 화면 우측 하단에 떠 있는 아이템 버튼.
+    /// 변환기 버튼(자동깃발/확성기와 같은 결) — 누르면 즉시 3초간 변환을 켠다.
+    /// 활성 중(3초)엔 강조 표시하고, 활성 중에는 다시 눌러도 무시(중복 발동 방지).
+    @ViewBuilder
+    private func converterItemButton(dense: Bool) -> some View {
+        let count = converterTickets ?? 0
+        Button {
+            Haptics.tap()
+            guard count > 0, isPlaying, !converterActive else { return }
+            onConverter?()
+        } label: {
+            HStack(spacing: dense ? 6 : 8) {
+                Image(systemName: "wand.and.stars")
+                    .font(.system(size: dense ? 16 : 18, weight: .bold))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("변환기")
+                        .font(.system(size: dense ? 11 : 13, weight: .bold))
+                    Text(converterActive ? "변환 중! 지뢰에 깃발을"
+                                         : (count > 0 ? "남은 \(count)개" : "상점에서 충전"))
+                        .font(.system(size: dense ? 9 : 11, weight: .medium))
+                        .opacity(0.85)
+                }
+            }
+            .foregroundColor(converterActive ? .white : (converterDisabled ? Theme.textTertiary : Theme.text))
+            .padding(.horizontal, dense ? 12 : 16)
+            .padding(.vertical, dense ? 8 : 11)
+            .background(
+                Capsule()
+                    .fill(converterActive ? converterAccent : Theme.fill)
+                    .overlay(Capsule().stroke(
+                        converterActive ? Color.white.opacity(0.85)
+                                        : converterAccent.opacity(converterDisabled ? 0.0 : 0.55),
+                        lineWidth: converterActive ? 2 : 1.5))
+            )
+            .shadow(color: converterActive ? converterAccent.opacity(0.6) : .clear, radius: 8)
+        }
+        .buttonStyle(.plain)
+        .disabled(converterDisabled && !converterActive)
+        .animation(.easeInOut(duration: 0.15), value: count)
+        .animation(.easeInOut(duration: 0.15), value: converterActive)
+    }
+
+    /// 초급·중급: 화면 우측 하단에 떠 있는 아이템 버튼(변환기가 있으면 위에 함께 쌓는다).
     private var bottomFloatingItem: some View {
-        itemButton(dense: false)
-            .padding(.trailing, 14)
-            .padding(.bottom, 52)
+        VStack(alignment: .trailing, spacing: 8) {
+            if converterTickets != nil {
+                converterItemButton(dense: false)
+            }
+            itemButton(dense: false)
+        }
+        .padding(.trailing, 14)
+        .padding(.bottom, 52)
     }
 
     /// 고급·최고급: 오른쪽 가장자리 탭(서랍). 탭을 누르면 아이템이 슬라이드로 나오고, 아이템을 눌러 발동한다.
@@ -134,6 +188,9 @@ struct AutoFlagDock: View {
                     itemButton(dense: true)                       // 자동깃발
                     if megaphoneTickets != nil {
                         megaphoneItemButton(dense: true)          // 확성기(협동 전용) — 같은 서랍에 함께
+                    }
+                    if converterTickets != nil {
+                        converterItemButton(dense: true)          // 변환기 — 같은 서랍에 함께
                     }
                 }
                     .padding(8)

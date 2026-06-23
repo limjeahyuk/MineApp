@@ -23,6 +23,7 @@ struct ContentView: View {
     @State private var showCodeSheet = false // 판 코드(시드) 시트
     @State private var pendingResume: SoloSnapshot? = nil  // 이어하기 제안 대기(앱 종료 후 복원)
     @State private var coinToast: String? = nil   // 황금지뢰 발견 등 코인 획득 시 잠깐 뜨는 안내
+    @State private var converterActive = false    // 변환기 발동 후 3초간 활성(도크 강조용)
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.verticalSizeClass) private var verticalSizeClass   // 가로면 .compact
 
@@ -53,6 +54,7 @@ struct ContentView: View {
     private let appBackground = Theme.bg
     private let accentBlue = Color(red: 0.20, green: 0.45, blue: 0.85)
     private let itemAccent = Color(red: 0.58, green: 0.42, blue: 0.96)   // 자동깃발(아이템) 보라
+    private let converterAccent = Color(red: 0.20, green: 0.72, blue: 0.55)   // 변환기(아이템) 에메랄드
 
     /// 고급·최고급은 칸이 많아 화면이 빽빽하므로, 아이템을 엣지 탭(서랍)에 숨긴다.
     /// 초급·중급은 여유가 있어 하단에 떠 있는 버튼으로 둔다.
@@ -95,7 +97,7 @@ struct ContentView: View {
                 .presentationDragIndicator(.visible)
             }
             .onChange(of: game.state) { _, newValue in
-                if newValue != .playing { probing = false }   // 게임이 끝/리셋되면 아이템 발동 해제
+                if newValue != .playing { probing = false; converterActive = false }   // 게임이 끝/리셋되면 아이템 발동 해제
                 withAnimation(.easeInOut(duration: 0.25)) {
                     showLossPopup = (newValue == .lost)
                 }
@@ -150,6 +152,9 @@ struct ContentView: View {
                 // 자동깃발: 보유 인벤토리에서 채우고, 쓸 때마다 인벤토리에서 영구 차감한다.
                 game.autoFlagSupplier = { RankingStore.shared.ownedFlags }
                 game.onConsumeAutoFlag = { _ = RankingStore.shared.consumeFlag() }
+                // 변환기: 보유 인벤토리에서 채우고, 발동할 때마다 인벤토리에서 영구 차감한다.
+                game.converterSupplier = { RankingStore.shared.ownedConverters }
+                game.onConsumeConverter = { _ = RankingStore.shared.consumeConverter() }
                 // 저장된 진행 판이 있으면 자동 시작하지 않고 이어/새로 선택을 받는다.
                 if let snap = SoloResumeStore.load() {
                     pendingResume = snap
@@ -426,6 +431,18 @@ struct ContentView: View {
         probing = true
     }
 
+    /// 변환기 발동 — 3초간 활성화하고 도크를 강조한다. 활성 중이거나 보유가 없으면 무시.
+    private func fireConverter() {
+        Haptics.tap()
+        guard !converterActive, game.useConverter() else { return }
+        probing = false   // 자동깃발 발동 대기와 겹치지 않게 끈다
+        Haptics.notify(.success)
+        converterActive = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + GameModel.converterDuration) {
+            converterActive = false
+        }
+    }
+
     /// 어떤 팝업이 떠 있으면 아이템 컨트롤은 숨긴다(팝업과 겹치지 않게).
     private var anyPopupShowing: Bool {
         showLossPopup || showWinPopup || pendingResume != nil
@@ -469,18 +486,66 @@ struct ContentView: View {
         .animation(.easeInOut(duration: 0.15), value: game.autoFlagTickets)
     }
 
+    /// 변환기 버튼 — 누르면 즉시 3초간 변환을 켠다(활성 중엔 강조 + 재발동 무시).
+    @ViewBuilder
+    private func converterButton(dense: Bool) -> some View {
+        let disabled = game.converterTickets <= 0 || game.state != .playing
+        Button {
+            fireConverter()
+        } label: {
+            HStack(spacing: dense ? 6 : 8) {
+                Image(systemName: "wand.and.stars")
+                    .font(.system(size: dense ? 16 : 18, weight: .bold))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("변환기")
+                        .font(.system(size: dense ? 11 : 13, weight: .bold))
+                    Text(converterActive ? "변환 중! 지뢰에 깃발을"
+                                         : (game.converterTickets > 0 ? "남은 \(game.converterTickets)개" : "상점에서 충전"))
+                        .font(.system(size: dense ? 9 : 11, weight: .medium))
+                        .opacity(0.85)
+                }
+            }
+            .foregroundColor(converterActive ? .white : (disabled ? Theme.textTertiary : Theme.text))
+            .padding(.horizontal, dense ? 12 : 16)
+            .padding(.vertical, dense ? 8 : 11)
+            .background(
+                Capsule()
+                    .fill(converterActive ? converterAccent : Theme.fill)
+                    .overlay(Capsule().stroke(
+                        converterActive ? Color.white.opacity(0.85)
+                                        : converterAccent.opacity(disabled ? 0.0 : 0.55),
+                        lineWidth: converterActive ? 2 : 1.5))
+            )
+            .shadow(color: converterActive ? converterAccent.opacity(0.6) : .clear, radius: 8)
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled && !converterActive)
+        .animation(.easeInOut(duration: 0.15), value: converterActive)
+        .animation(.easeInOut(duration: 0.15), value: game.converterTickets)
+    }
+
     /// 초급·중급: 화면 우측 하단에 떠 있는 아이템 버튼 (가운데 안내문구와 겹치지 않게 코너에 둔다)
     private var bottomFloatingItem: some View {
-        itemButton(dense: false)
-            .padding(.trailing, 14)
-            .padding(.bottom, 52)
+        VStack(alignment: .trailing, spacing: 8) {
+            if game.converterTickets > 0 || converterActive {
+                converterButton(dense: false)
+            }
+            itemButton(dense: false)
+        }
+        .padding(.trailing, 14)
+        .padding(.bottom, 52)
     }
 
     /// 고급·최고급: 오른쪽 가장자리 탭(서랍). 탭을 누르면 아이템이 슬라이드로 나오고, 아이템을 눌러 발동한다.
     private var edgeDrawer: some View {
         HStack(spacing: 0) {
             if drawerOpen {
-                itemButton(dense: true)
+                VStack(alignment: .trailing, spacing: 6) {
+                    itemButton(dense: true)
+                    if game.converterTickets > 0 || converterActive {
+                        converterButton(dense: true)
+                    }
+                }
                     .padding(8)
                     .background(
                         RoundedRectangle(cornerRadius: 16)

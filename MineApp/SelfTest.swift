@@ -448,6 +448,46 @@ enum SelfTest {
         rraceSnap.startSeededGame(seed: 0x55, safeR: 4, safeC: 4)
         check(rraceSnap.makeResumeSnapshot() == nil, "이어하기: 레이스 판은 스냅샷 제외")
 
+        // ── 변환기(아이템): 발동 후 깃발로 찾은 지뢰가 황금지뢰로(한 판 1회·최대 5개) ──────────
+        print("\n[변환기] 발동 후 깃발 친 지뢰 → 황금지뢰(최대 5개)")
+        var cvInv = 2                          // 보유 변환기(주입) — 한 판 상한 1이라 티켓은 1
+        let cv = GameModel()
+        cv.converterSupplier = { cvInv }
+        cv.onConsumeConverter = { cvInv -= 1 }
+        var goldRewards = 0
+        cv.onGoldenMineFound = { goldRewards += 1 }
+        cv.startSolo(difficulty: .expert)
+        check(cv.converterTickets == 1, "변환기: 새 판 티켓 = 한 판 상한(1), 보유가 더 많아도")
+        cv.reveal(0, 0)                        // 첫 클릭 → 지뢰 배치 + playing
+        check(!cv.converterActive, "변환기: 발동 전엔 비활성")
+        check(cv.useConverter(), "변환기: 발동 성공(true)")
+        check(cv.converterTickets == 0 && cvInv == 1, "변환기: 발동 시 티켓·인벤토리 1개 차감")
+        check(cv.converterActive, "변환기: 발동 직후 활성")
+        check(!cv.useConverter(), "변환기: 한 판 상한 1 — 재발동 불가(false)")
+        // 닫힌 지뢰 칸을 차례로 깃발 → 5개까지만 황금 전환 + 개당 보상
+        var cvFlagged = 0
+        cvLoop: for r in 0..<cv.rows {
+            for c in 0..<cv.cols where cv.grid[r][c].isMine && !cv.grid[r][c].isRevealed && !cv.grid[r][c].isFlagged {
+                cv.toggleFlag(r, c)
+                cvFlagged += 1
+                if cvFlagged <= 5 {
+                    check(cv.grid[r][c].isGolden, "변환기: \(cvFlagged)번째 지뢰 → 황금")
+                } else {
+                    check(!cv.grid[r][c].isGolden, "변환기: 6번째 지뢰는 변환 안 됨(상한 5)")
+                    break cvLoop
+                }
+            }
+        }
+        check(goldRewards == 5, "변환기: 황금지뢰 보상 정확히 5회")
+        // 보유 0이면 발동 불가
+        let cvZero = 0
+        let cv0 = GameModel()
+        cv0.converterSupplier = { cvZero }
+        cv0.startSolo(difficulty: .beginner)
+        cv0.reveal(0, 0)
+        check(cv0.converterTickets == 0, "변환기: 보유 0 → 새 판 티켓 0")
+        check(!cv0.useConverter(), "변환기: 보유 0이면 발동 불가(false)")
+
         print("\n──────────────────────────────")
         print("결과: \(pass) PASS / \(fail) FAIL")
         exit(fail == 0 ? 0 : 1)

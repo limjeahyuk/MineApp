@@ -17,6 +17,7 @@ final class TreasureModel: ObservableObject {
         var isMine = false
         var isRevealed = false
         var isFlagged = false
+        var isGolden = false    // 변환기로 황금지뢰가 된 칸(코인 보상 + 금색 깃발 표시)
         var exploded = false    // 밟아서 터진 지뢰
         var adjacent = 0
         var isTreasure = false
@@ -46,6 +47,12 @@ final class TreasureModel: ObservableObject {
     var autoFlagSupplier: () -> Int = { 0 }
     /// 자동깃발 1개를 실제로 썼을 때 호출 — 상점 인벤토리에서 영구 차감용.
     var onConsumeAutoFlag: (() -> Void)?
+    /// 새 판 시작 시 변환기 보유 수를 가져온다(상점 인벤토리 연결). 미주입 시 0.
+    var converterSupplier: () -> Int = { 0 }
+    /// 변환기 1개를 실제로 발동했을 때 호출 — 상점 인벤토리에서 영구 차감용.
+    var onConsumeConverter: (() -> Void)?
+    /// 변환기로 만든 황금지뢰를 깃발로 발견했을 때 호출 — 개당 코인 보상용(보물찾기에서도 보상한다).
+    var onGoldenMineFound: (() -> Void)?
 
     @Published private(set) var grid: [[TCell]] = []
     @Published private(set) var state: GameState = .ready
@@ -53,6 +60,11 @@ final class TreasureModel: ObservableObject {
     @Published private(set) var minesHit = 0          // 지뢰 밟은 횟수(패널티 발동 수)
     @Published private(set) var revealedCount = 0
     @Published private(set) var autoFlagTickets = 0    // 자동깃발 아이템 남은 횟수(보유 인벤토리에서 채움)
+    @Published private(set) var converterTickets = 0   // 변환기 아이템 남은 횟수(보유 인벤토리에서 채움)
+    private var converterRemaining = 0                 // 이번 발동에 남은 변환 횟수(0이면 비활성)
+    private var converterDeadline: Date?               // 활성 만료 시각(발동 + 3초)
+    /// 변환기가 지금 활성인지 — 남은 변환 횟수가 있고 아직 만료 전.
+    var converterActive: Bool { converterRemaining > 0 && (converterDeadline.map { Date() < $0 } ?? false) }
     /// 지뢰를 밟은 칸의 폭발 효과 — 잠시 뒤 자동으로 사라진다. 뷰가 이 목록을 그린다.
     @Published private(set) var blasts: [Blast] = []
 
@@ -128,7 +140,9 @@ final class TreasureModel: ObservableObject {
         elapsed = 0
         minesHit = 0
         revealedCount = 0
-        autoFlagTickets = autoFlagSupplier()   // 새 판 → 보유 자동깃발 인벤토리에서 채운다
+        autoFlagTickets = min(autoFlagSupplier(), GachaItem.flag.perGameCap)   // 새 판 → 보유 인벤토리에서 한 판 상한까지
+        converterTickets = min(converterSupplier(), GachaItem.converter.perGameCap)  // 변환기도 한 판 상한(1)까지
+        converterRemaining = 0; converterDeadline = nil
         blasts.removeAll()
         stunned = false
         pendingSafe.removeAll(); pendingExploded.removeAll()
@@ -265,6 +279,7 @@ final class TreasureModel: ObservableObject {
         guard state == .playing, inBounds(r, c) else { return }
         guard !grid[r][c].isRevealed else { return }   // 닫힌 칸이면 어디든 깃발 가능(표시용)
         grid[r][c].isFlagged.toggle()
+        if grid[r][c].isFlagged { convertIfActive(r, c) }   // 변환기 활성 중이면 이 지뢰를 황금지뢰로
         Haptics.tap()
     }
 
@@ -293,14 +308,45 @@ final class TreasureModel: ObservableObject {
 
         autoFlagTickets -= 1
         onConsumeAutoFlag?()    // 보유 인벤토리에서도 1개 영구 차감
-        for (nr, nc) in toFlag { grid[nr][nc].isFlagged = true }
+        for (nr, nc) in toFlag {
+            grid[nr][nc].isFlagged = true
+            convertIfActive(nr, nc)             // 변환기 활성 중이면 이 지뢰를 황금지뢰로
+        }
         Haptics.tap()
         return true
     }
 
+    // MARK: - 변환기(아이템)
+
+    /// 변환기 발동 — 보유가 있으면 1개 소비하고 3초간 활성화한다(한 판 1회, 최대 5개 변환).
+    /// 활성 중 깃발로 찾은 지뢰는 `convertIfActive`에서 황금지뢰로 바뀌며 개당 코인 보상을 준다.
+    @discardableResult
+    func useConverter() -> Bool {
+        guard state == .playing, !stunned, converterTickets > 0 else { return false }
+        converterTickets -= 1
+        onConsumeConverter?()    // 보유 인벤토리에서도 1개 영구 차감
+        converterRemaining = GameModel.converterMaxConversions
+        converterDeadline = Date().addingTimeInterval(GameModel.converterDuration)
+        return true
+    }
+
+    /// 변환기가 활성 중이면 방금 깃발이 꽂힌 '진짜 지뢰'를 황금지뢰로 바꾸고 코인 보상을 준다(1회 최대 5개).
+    private func convertIfActive(_ r: Int, _ c: Int) {
+        guard converterActive, inBounds(r, c) else { return }
+        let cell = grid[r][c]
+        guard cell.isMine, cell.isFlagged, !cell.isGolden else { return }
+        grid[r][c].isGolden = true
+        converterRemaining -= 1
+        if converterRemaining == 0 { converterDeadline = nil }   // 상한 소진 → 즉시 종료
+        onGoldenMineFound?()
+    }
+
     /// 보유 자동깃발 수를 현재 인벤토리에서 다시 읽어 채운다(보드는 그대로).
     /// init이 supplier 주입 전에 새 판을 만들기 때문에, 솔로 뷰가 주입 직후 1회 호출해 동기화한다.
-    func loadAutoFlagSupply() { autoFlagTickets = autoFlagSupplier() }
+    func loadAutoFlagSupply() {
+        autoFlagTickets = min(autoFlagSupplier(), GachaItem.flag.perGameCap)
+        converterTickets = min(converterSupplier(), GachaItem.converter.perGameCap)   // 변환기도 같은 타이밍에 채운다
+    }
 
     /// 탭 한 번 — 닫힌 칸이면 열기, 열린 숫자면 코드(주변 일괄 열기).
     func primaryTap(_ r: Int, _ c: Int) {

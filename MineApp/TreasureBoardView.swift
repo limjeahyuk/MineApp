@@ -121,7 +121,14 @@ struct TreasureBoardView: View {
                     .foregroundColor(numberColor(d.adjacent))
             }
         } else if d.isFlagged {
-            Text("🚩").font(.system(size: cell * 0.5))
+            if d.isGolden {
+                Image(systemName: "flag.fill")                         // 변환기로 만든 황금지뢰 — 금색 깃발
+                    .font(.system(size: cell * 0.5, weight: .black))
+                    .foregroundColor(gold)
+                    .shadow(color: gold.opacity(0.7), radius: cell * 0.06)
+            } else {
+                Text("🚩").font(.system(size: cell * 0.5))
+            }
         } else if game.won && d.isMine {
             Text("💣").font(.system(size: cell * 0.5))
         } else if d.isTreasure {

@@ -127,7 +127,14 @@ struct TouchBoardView: View {
                     .foregroundColor(numberColor(d.adjacent))
             }
         } else if d.isFlagged {
-            Text("🚩").font(.system(size: cell * 0.5))                 // 내 깃발
+            if d.isGolden {
+                Image(systemName: "flag.fill")                         // 변환기로 만든 황금지뢰 — 금색 깃발
+                    .font(.system(size: cell * 0.5, weight: .black))
+                    .foregroundColor(gold)
+                    .shadow(color: gold.opacity(0.7), radius: cell * 0.06)
+            } else {
+                Text("🚩").font(.system(size: cell * 0.5))             // 내 깃발
+            }
         } else if d.oppFlagged {
             Image(systemName: "flag.fill")                             // 상대 깃발 — 다른 색 신호
                 .font(.system(size: cell * 0.46))

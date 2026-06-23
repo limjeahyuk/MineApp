@@ -10,6 +10,7 @@ struct TreasureMultiplayerView: View {
     @StateObject private var vm: TreasureRaceViewModel
     @State private var flagMode = true
     @State private var probing = false     // 자동깃발 아이템 발동 대기
+    @State private var converterActive = false   // 변환기 발동 후 3초간 활성(도크 강조용)
     let entry: TreasureRaceEntry
     let onClose: () -> Void
 
@@ -44,7 +45,10 @@ struct TreasureMultiplayerView: View {
                              isPlaying: vm.game.state == .playing && !vm.game.stunned,
                              usesEdgeDrawer: true,
                              probing: $probing,
-                             drawerBottomPadding: 40)
+                             drawerBottomPadding: 40,
+                             converterTickets: vm.game.converterTickets,
+                             onConverter: fireConverter,
+                             converterActive: converterActive)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             }
             if vm.flow == .finished, let result = vm.result {
@@ -66,6 +70,16 @@ struct TreasureMultiplayerView: View {
     private func handleProbe(_ r: Int, _ c: Int) {
         vm.game.useAutoFlag(r, c)
         probing = false
+    }
+
+    /// 변환기 발동 — 3초간 활성화하고 도크를 강조한다. 활성 중이거나 보유가 없으면 무시.
+    private func fireConverter() {
+        guard !converterActive, vm.game.useConverter() else { return }
+        Haptics.notify(.success)
+        converterActive = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + GameModel.converterDuration) {
+            converterActive = false
+        }
     }
 
     /// 지뢰를 밟아 잠깐 멈춘 동안 표시되는 배너.

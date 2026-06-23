@@ -8,6 +8,7 @@ struct TreasureView: View {
     @StateObject private var game = TreasureModel(size: 51)
     @State private var flagMode = true     // 보물찾기는 깃발 위주 플레이라 기본 ON
     @State private var probing = false     // 자동깃발 아이템 발동 대기
+    @State private var converterActive = false   // 변환기 발동 후 3초간 활성(도크 강조용)
     @State private var wiredInventory = false   // 자동깃발 인벤토리 배선 1회만
 
     private let gold = Color(red: 0.95, green: 0.78, blue: 0.30)
@@ -31,7 +32,10 @@ struct TreasureView: View {
                              isPlaying: game.state == .playing,
                              usesEdgeDrawer: true,
                              probing: $probing,
-                             drawerBottomPadding: 110)
+                             drawerBottomPadding: 110,
+                             converterTickets: game.converterTickets,
+                             onConverter: fireConverter,
+                             converterActive: converterActive)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             }
 
@@ -47,6 +51,12 @@ struct TreasureView: View {
             // (init이 supplier 주입 전에 새 판을 만들므로, 주입 직후 보유량을 다시 읽어 채운다)
             game.autoFlagSupplier = { RankingStore.shared.ownedFlags }
             game.onConsumeAutoFlag = { _ = RankingStore.shared.consumeFlag() }
+            game.converterSupplier = { RankingStore.shared.ownedConverters }
+            game.onConsumeConverter = { _ = RankingStore.shared.consumeConverter() }
+            game.onGoldenMineFound = {   // 변환기로 만든 황금지뢰를 깃발로 발견하면 개당 코인 보상
+                RankingStore.shared.awardGoldenMine()
+                Haptics.notify(.success)
+            }
             game.loadAutoFlagSupply()
         }
     }
@@ -55,6 +65,16 @@ struct TreasureView: View {
     private func handleProbe(_ r: Int, _ c: Int) {
         game.useAutoFlag(r, c)
         probing = false
+    }
+
+    /// 변환기 발동 — 3초간 활성화하고 도크를 강조한다. 활성 중이거나 보유가 없으면 무시.
+    private func fireConverter() {
+        guard !converterActive, game.useConverter() else { return }
+        Haptics.notify(.success)
+        converterActive = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + GameModel.converterDuration) {
+            converterActive = false
+        }
     }
 
     // MARK: 상단 바

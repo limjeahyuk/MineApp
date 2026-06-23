@@ -9,6 +9,7 @@ struct TouchMultiplayerView: View {
     @StateObject private var vm: TouchRaceViewModel
     @State private var flagMode = true   // 기본 깃발 모드 — 탭=깃발, 길게=칸 열기
     @State private var probing = false   // 자동깃발 아이템 발동 대기
+    @State private var converterActive = false   // 변환기 발동 후 3초간 활성(도크 강조용)
     let entry: TouchEntry
     let onClose: () -> Void
 
@@ -45,7 +46,10 @@ struct TouchMultiplayerView: View {
                              probing: $probing,
                              drawerBottomPadding: 40,
                              megaphoneTickets: vm.game.megaphoneTickets,
-                             onMegaphone: { vm.game.useMegaphone() })
+                             onMegaphone: { vm.game.useMegaphone() },
+                             converterTickets: vm.game.converterTickets,
+                             onConverter: fireConverter,
+                             converterActive: converterActive)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             }
             if vm.flow == .finished, let result = vm.result {
@@ -182,6 +186,16 @@ struct TouchMultiplayerView: View {
     private func handleProbe(_ r: Int, _ c: Int) {
         vm.game.useAutoFlag(r, c)
         probing = false
+    }
+
+    /// 변환기 발동 — 3초간 활성화하고 도크를 강조한다. 활성 중이거나 보유가 없으면 무시.
+    private func fireConverter() {
+        guard !converterActive, vm.game.useConverter() else { return }
+        Haptics.notify(.success)
+        converterActive = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + GameModel.converterDuration) {
+            converterActive = false
+        }
     }
 
     private var raceView: some View {

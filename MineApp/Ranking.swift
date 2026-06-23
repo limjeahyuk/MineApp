@@ -58,6 +58,10 @@ final class RankingStore: ObservableObject {
     /// 자동깃발과 같은 방식이지만 협동 모드 전용이라 다른 곳에서는 소비되지 않는다. UserDefaults + (연동 시) 클라우드 백업.
     @Published private(set) var ownedMegaphones: Int = 0
 
+    /// 보유 변환기(아이템) 수 — 발동 후 3초간 깃발로 찾은 지뢰를 황금지뢰로 바꾼다(모든 모드 공용).
+    /// 시작 지급 없이 뽑기로만 얻는다. UserDefaults + (연동 시) 클라우드 백업.
+    @Published private(set) var ownedConverters: Int = 0
+
     /// 보상형 광고 하루 최대 시청(=보상) 횟수.
     static let dailyAdLimit = 5
     /// 광고 1회 시청 보상 코인 수.
@@ -105,6 +109,7 @@ final class RankingStore: ObservableObject {
         static let starterFlagsGranted = "shop.starterFlagsGranted"   // 시작 자동깃발 1회 지급 여부
         static let ownedMegaphones  = "shop.ownedMegaphones"
         static let starterMegaphonesGranted = "shop.starterMegaphonesGranted"   // 시작 확성기 1회 지급 여부
+        static let ownedConverters  = "shop.ownedConverters"   // 보유 변환기 수(시작 지급 없음)
     }
 
     private init() {
@@ -151,6 +156,7 @@ final class RankingStore: ObservableObject {
             defaults.set(ownedMegaphones, forKey: Keys.ownedMegaphones)
             defaults.set(true, forKey: Keys.starterMegaphonesGranted)
         }
+        ownedConverters = defaults.integer(forKey: Keys.ownedConverters)   // 변환기: 시작 지급 없이 뽑기로만 획득
         adsWatchedToday = defaults.integer(forKey: Keys.adsWatchedToday)
         adRewardDay     = defaults.string(forKey: Keys.adRewardDay) ?? ""
         rollOverAdDayIfNeeded()   // 마지막 시청 이후 날짜가 지났으면 오늘 횟수를 리셋
@@ -257,6 +263,9 @@ final class RankingStore: ObservableObject {
         case .megaphone:
             ownedMegaphones += 1
             defaults.set(ownedMegaphones, forKey: Keys.ownedMegaphones)
+        case .converter:
+            ownedConverters += 1
+            defaults.set(ownedConverters, forKey: Keys.ownedConverters)
         }
         return item
     }
@@ -277,6 +286,16 @@ final class RankingStore: ObservableObject {
         guard ownedMegaphones > 0 else { return false }
         ownedMegaphones -= 1
         defaults.set(ownedMegaphones, forKey: Keys.ownedMegaphones)
+        backupIfLinked()
+        return true
+    }
+
+    /// 변환기 1개 소비(게임에서 발동). 보유가 있으면 차감·저장·백업 후 true, 없으면 false.
+    @discardableResult
+    func consumeConverter() -> Bool {
+        guard ownedConverters > 0 else { return false }
+        ownedConverters -= 1
+        defaults.set(ownedConverters, forKey: Keys.ownedConverters)
         backupIfLinked()
         return true
     }
@@ -404,6 +423,7 @@ final class RankingStore: ObservableObject {
             coins: coins,
             ownedFlags: ownedFlags,
             ownedMegaphones: ownedMegaphones,
+            ownedConverters: ownedConverters,
             touchBest: touchBest,
             lastSyncedDeviceId: deviceId)
         await backup.save(uid: uid, data: snapshot)
@@ -447,6 +467,7 @@ final class RankingStore: ObservableObject {
             coins      = max(coins, remote.coins)
             ownedFlags = max(ownedFlags, remote.ownedFlags)
             ownedMegaphones = max(ownedMegaphones, remote.ownedMegaphones)
+            ownedConverters = max(ownedConverters, remote.ownedConverters)
         } else {
             raceWins   += remote.raceWins
             raceLosses += remote.raceLosses
@@ -454,6 +475,7 @@ final class RankingStore: ObservableObject {
             coins      += remote.coins
             ownedFlags += remote.ownedFlags
             ownedMegaphones += remote.ownedMegaphones
+            ownedConverters += remote.ownedConverters
         }
         defaults.set(raceWins, forKey: Keys.wins)
         defaults.set(raceLosses, forKey: Keys.losses)
@@ -461,6 +483,7 @@ final class RankingStore: ObservableObject {
         defaults.set(coins, forKey: Keys.coins)
         defaults.set(ownedFlags, forKey: Keys.ownedFlags)
         defaults.set(ownedMegaphones, forKey: Keys.ownedMegaphones)
+        defaults.set(ownedConverters, forKey: Keys.ownedConverters)
 
         // 협동 최고 기록: 기기와 무관하게 "더 빠른(작은) 쪽"을 남긴다(기록은 합산이 아니라 최선값).
         if let remoteTouch = remote.touchBest {
@@ -527,6 +550,8 @@ final class RankingStore: ObservableObject {
         ownedMegaphones = Self.startingMegaphones
         defaults.set(ownedMegaphones, forKey: Keys.ownedMegaphones)
         defaults.set(true, forKey: Keys.starterMegaphonesGranted)
+        ownedConverters = 0
+        defaults.set(0, forKey: Keys.ownedConverters)
 
         // 광고/동기화 상태
         adsWatchedToday = 0
@@ -677,6 +702,7 @@ struct UserBackupData {
     var coins: Int
     var ownedFlags: Int            // 보유 자동깃발 수.
     var ownedMegaphones: Int       // 보유 확성기 수(‘너에게 닿기를’ 전용).
+    var ownedConverters: Int       // 보유 변환기 수(모든 모드 공용).
     var touchBest: Int?            // "너에게 닿기를"(협동) 최고 기록(초). 없으면 nil.
     var lastSyncedDeviceId: String
 }
@@ -709,6 +735,7 @@ final class UserBackupService {
                 "coins": data.coins,
                 "ownedFlags": data.ownedFlags,
                 "ownedMegaphones": data.ownedMegaphones,
+                "ownedConverters": data.ownedConverters,
                 "touchBest": data.touchBest ?? 0,   // 0 = 미기록(로드 시 nil로 환원)
                 "lastSyncedDeviceId": data.lastSyncedDeviceId,
                 "schemaVersion": Self.schemaVersion,
@@ -747,6 +774,7 @@ final class UserBackupService {
                 coins: (d["coins"] as? NSNumber)?.intValue ?? 0,
                 ownedFlags: (d["ownedFlags"] as? NSNumber)?.intValue ?? 0,
                 ownedMegaphones: (d["ownedMegaphones"] as? NSNumber)?.intValue ?? 0,
+                ownedConverters: (d["ownedConverters"] as? NSNumber)?.intValue ?? 0,
                 touchBest: touch > 0 ? touch : nil,
                 lastSyncedDeviceId: d["lastSyncedDeviceId"] as? String ?? "")
         } catch {
