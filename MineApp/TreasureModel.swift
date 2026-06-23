@@ -58,6 +58,9 @@ final class TreasureModel: ObservableObject {
     @Published private(set) var state: GameState = .ready
     @Published private(set) var elapsed = 0
     @Published private(set) var minesHit = 0          // 지뢰 밟은 횟수(패널티 발동 수)
+    @Published private(set) var failedByMines = false  // 공유 보드에서 지뢰 상한을 넘겨 자멸했는지(패배 사유 표시용)
+    /// 공유 보드(온라인 대결)에서 이 횟수만큼 지뢰를 밟으면 즉시 패배한다(막 밟고 돌진 방지).
+    static let maxMineHits = 5
     @Published private(set) var revealedCount = 0
     @Published private(set) var autoFlagTickets = 0    // 자동깃발 아이템 남은 횟수(보유 인벤토리에서 채움)
     @Published private(set) var converterTickets = 0   // 변환기 아이템 남은 횟수(보유 인벤토리에서 채움)
@@ -139,6 +142,7 @@ final class TreasureModel: ObservableObject {
         generate(using: &rng, twoStarts: shared)
         elapsed = 0
         minesHit = 0
+        failedByMines = false
         revealedCount = 0
         autoFlagTickets = min(autoFlagSupplier(), GachaItem.flag.perGameCap)   // 새 판 → 보유 인벤토리에서 한 판 상한까지
         converterTickets = min(converterSupplier(), GachaItem.converter.perGameCap)  // 변환기도 한 판 상한(1)까지
@@ -262,6 +266,7 @@ final class TreasureModel: ObservableObject {
             emitBlast(r, c)
             if shared {
                 hitMineShared(r, c)
+                checkMineLimit()   // 지뢰를 너무 많이 밟았으면 즉시 패배
             } else {
                 Haptics.notify(.error)
                 penaltyReset(around: r, c)
@@ -280,7 +285,7 @@ final class TreasureModel: ObservableObject {
         guard !grid[r][c].isRevealed else { return }   // 닫힌 칸이면 어디든 깃발 가능(표시용)
         grid[r][c].isFlagged.toggle()
         if grid[r][c].isFlagged { convertIfActive(r, c) }   // 변환기 활성 중이면 이 지뢰를 황금지뢰로
-        Haptics.tap()
+        Haptics.flagTap()
     }
 
     /// 숫자 칸 주변 8칸의 깃발을 모두 제거한다(코드로 지뢰가 터졌을 때 잘못 꽂힌 깃발 정리).
@@ -389,6 +394,7 @@ final class TreasureModel: ObservableObject {
             if hitMine { Haptics.notify(.error) } else { Haptics.tap() }
         }
         if state == .playing && treasureRevealedByMe { winGame() }
+        else if shared && hitMine { checkMineLimit() }   // 보물 도달이 우선, 못 했으면 지뢰 상한 검사
     }
 
     /// 내가 보물(3×3) 한 칸이라도 열었으면 내 승리.
@@ -436,6 +442,16 @@ final class TreasureModel: ObservableObject {
         grid[r][c].exploded = true
         grid[r][c].owner = .me
         pendingExploded.append(r * size + c)
+    }
+
+    /// 공유 보드에서 지뢰를 상한(`maxMineHits`)만큼 밟으면 그 자리에서 패배 처리한다.
+    /// 막 밟고 돌진하는 플레이를 막기 위한 규칙 — 솔로(비공유)에는 적용하지 않는다.
+    private func checkMineLimit() {
+        guard shared, state == .playing, minesHit >= Self.maxMineHits else { return }
+        failedByMines = true
+        state = .lost
+        stopTimer()
+        Haptics.notify(.error)
     }
 
     /// 지뢰를 밟으면 1.5초간 입력이 막힌다(공유 보드 패널티). 그 사이 상대가 앞서 간다.

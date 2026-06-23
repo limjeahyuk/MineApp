@@ -37,9 +37,17 @@ final class FirebaseMatchService: MatchService {
     private let myName = RankingStore.shared.nickname
     private var matchRef: DocumentReference?
     private var opponentId: String?
+    // 내가 방을 만든 쪽(호스트)인지. 재대결 때 호스트만 새 시드를 써서 양쪽이 같은 보드를 받게 한다.
+    private var isHost = false
+    // 현재 라운드 번호(0=첫 판). 재대결 핸드셰이크가 라운드별로 진행돼 스테일 신호에 흔들리지 않게 한다.
+    private var round = 0
     // 상대가 끝났는지(이김/짐/나감) 추적. leave() 때 "내가 마지막"인지 판단해 문서를 삭제할지 결정한다.
     private var opponentDone = false
     private var listener: ListenerRegistration?
+    // 재대결 대기를 깨우는 연속체 — 양쪽 합의(새 라운드) 시 성공, 상대 이탈/취소 시 throw로 깨운다.
+    private var rematchCont: CheckedContinuation<MatchInfo, Error>?
+    // 호스트가 한 라운드를 중복으로 advance(서로 다른 시드 두 번 쓰기)하지 않도록 막는 가드.
+    private var lastAdvancedRound = 0
 
     #if canImport(FirebaseDatabase)
     // 공유 보드 전용 RTDB 노드: boards/<matchId>
@@ -74,22 +82,35 @@ final class FirebaseMatchService: MatchService {
 
     func find(difficulty: Difficulty, rule: RaceRule) async throws -> MatchInfo {
         try await ensureSignedIn()
-        // 1) 같은 난이도의 대기 매치 검색 → 점유 시도 (규칙이 같은 방만 점유)
+        // 1) 이미 대기 중인 같은 난이도·규칙 방이 있으면 바로 점유(가장 흔한 빠른 경로).
+        if let claimed = try await scanAndClaim(difficulty: difficulty, rule: rule, hostRoom: nil) {
+            return claimed.info
+        }
+        // 2) 없으면 내 방을 만들고 기다리되, 기다리는 동안 큐를 주기적으로 다시 훑는다.
+        //    → 두 사람이 거의 동시에 "상대 찾기"를 눌러 서로의 방을 못 보고 둘 다 호스트로
+        //      무한 대기하던 교착을 푼다(작은 방 id를 가진 쪽이 상대 방을 점유한다).
+        //    → 90초 안에 아무도 없으면 무한 로딩 대신 친절한 실패(noOpponent)로 끝낸다.
+        return try await hostAndWait(difficulty: difficulty, roomCode: nil, rule: rule,
+                                     rescan: true, waitTimeout: 90)
+    }
+
+    /// 대기열에서 같은 난이도·규칙 방을 찾아 점유 시도. 점유하면 (MatchInfo, 점유한 방 ref), 없으면 nil.
+    /// `hostRoom`이 있으면(내가 이미 호스트로 대기 중) 내 방 id보다 '큰' 방만 점유한다.
+    /// → 거의 동시에 방을 만든 두 호스트가 서로를 점유해 매치가 둘로 갈라지는 걸 막는다(작은 id만 점유자).
+    private func scanAndClaim(difficulty: Difficulty, rule: RaceRule,
+                              hostRoom: DocumentReference?) async throws -> (info: MatchInfo, room: DocumentReference)? {
         let waiting = try await db.collection("matches")
             .whereField("status", isEqualTo: "waiting")
             .whereField("difficulty", isEqualTo: difficulty.rawValue)
             .limit(to: 8)
             .getDocuments()
-
         for doc in waiting.documents {
+            if let hostRoom, doc.documentID <= hostRoom.documentID { continue }   // 타이브레이커
             if let info = try await claim(doc, desiredRule: rule) {
-                return info
+                return (info, db.collection("matches").document(doc.documentID))
             }
         }
-
-        // 2) 점유할 매치가 없으면 내 규칙으로 새 방을 만들고 상대 입장을 기다린다.
-        //    (스피드/지뢰 대결은 서로 다른 게임이라 같은 규칙끼리만 자동 매칭된다)
-        return try await hostAndWait(difficulty: difficulty, roomCode: nil, rule: rule)
+        return nil
     }
 
     // MARK: - 방 코드(친구 초대)
@@ -104,16 +125,28 @@ final class FirebaseMatchService: MatchService {
         // 설령 겹쳐도 참가자가 먼저 비어 있는 방을 점유하므로 안전하다.
         let code = RoomCode.generate()
         onRoomCode?(code)
-        return try await hostAndWait(difficulty: difficulty, roomCode: code, rule: rule)
+        // 코드 초대는 친구가 joinRoom(code)로 들어오므로 재훑기/타임아웃 없이 입장만 기다린다.
+        return try await hostAndWait(difficulty: difficulty, roomCode: code, rule: rule,
+                                     rescan: false, waitTimeout: nil)
     }
 
     /// 코드로 대기 중인 방을 찾아 점유한다.
+    /// 명명된 DB의 읽기가 간헐적으로 응답하지 않으면(아래 createRoom 주석 참고) 조회가 끝나지 않아
+    /// 코드 참가가 무한 로딩에 빠진다. 일정 시간 안에 못 찾으면(또는 멈추면) "없는 방"으로 처리해
+    /// 사용자에게 알린다 — 잘못된 코드를 넣었을 때 로딩만 도는 문제를 막는다.
     func joinRoom(code: String) async throws -> MatchInfo {
-        try await ensureSignedIn()
         let normalized = RoomCode.normalize(code)
-        // roomCode 단일 필드로만 조회한다(복합 쿼리는 명명된 DB에서 종종 0건을 돌려줘 방을 못 찾았다).
-        // status="waiting" 여부는 claim()이 어차피 검사하므로 거기에 맡긴다.
-        // 방 만들기 직후 문서 전파가 늦을 수 있어 몇 번 재시도한다.
+        return try await firstResult(timeout: 10) {
+            try await self.ensureSignedIn()
+            return try await self.lookupRoom(code: normalized)
+        }
+    }
+
+    /// roomCode로 대기 방을 조회·점유한다.
+    /// roomCode 단일 필드로만 조회한다(복합 쿼리는 명명된 DB에서 종종 0건을 돌려줘 방을 못 찾았다).
+    /// status="waiting" 여부는 claim()이 어차피 검사하므로 거기에 맡긴다.
+    /// 방 만들기 직후 문서 전파가 늦을 수 있어 몇 번 재시도한다.
+    private func lookupRoom(code normalized: String) async throws -> MatchInfo {
         var sawRoom = false
         for attempt in 0..<4 {
             let found = try await db.collection("matches")
@@ -128,6 +161,42 @@ final class FirebaseMatchService: MatchService {
         }
         // 방을 끝내 못 봤으면 코드 오류, 봤지만 점유 못 했으면 이미 찬 방.
         throw sawRoom ? MatchError.roomFull : MatchError.roomNotFound
+    }
+
+    /// `work`를 실행하되 `seconds`초 안에 끝나지 않으면 결과를 기다리지 않고 roomNotFound를 던진다.
+    /// Firestore의 async 래퍼는 Task 취소를 따르지 않아 구조적 동시성(task group)으로는 멈춘 읽기를
+    /// 풀 수 없다(scope 종료 시 끝나지 않은 자식을 기다리다 같이 멈춘다). 그래서 작업과 타이머를 따로
+    /// 띄우고 먼저 끝난 쪽으로 이어가며(@MainActor에서 단일 resume 보장), 멈춘 작업은 그대로 버린다.
+    private func firstResult(timeout seconds: Double,
+                             _ work: @escaping @Sendable () async throws -> MatchInfo) async throws -> MatchInfo {
+        let latch = ResumeLatch()
+        return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<MatchInfo, Error>) in
+            Task { @MainActor in
+                do {
+                    let info = try await work()
+                    if latch.claim() { cont.resume(returning: info) }
+                } catch {
+                    if latch.claim() { cont.resume(throwing: error) }
+                }
+            }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                if latch.claim() { cont.resume(throwing: MatchError.roomNotFound) }
+            }
+        }
+    }
+
+    /// 먼저 도착한 경쟁자(작업 완료 / 타임아웃)만 continuation을 한 번 resume하도록 하는 일회용 빗장.
+    /// 두 Task가 모두 @MainActor에서만 claim()을 호출하므로 직렬화돼 경쟁이 없다.
+    @MainActor private final class ResumeLatch {
+        private var used = false
+        /// 이미 누군가 resume했는지(폴링 루프가 더 돌지 말지 판단용). claim과 달리 소비하지 않는다.
+        var isClaimed: Bool { used }
+        func claim() -> Bool {
+            guard !used else { return false }
+            used = true
+            return true
+        }
     }
 
     /// 대기 매치를 점유한다. 다른 사람이 먼저 잡았으면 nil.
@@ -159,6 +228,8 @@ final class FirebaseMatchService: MatchService {
 
         matchRef = ref
         opponentId = hostId
+        isHost = false                                       // 코드/대기열로 들어온 쪽 = 게스트
+        round = 0
         let players = doc.get("players") as? [String: Any]
         let hostName = (players?[hostId] as? [String: Any])?["name"] as? String ?? "상대"
         return MatchInfo(seed: UInt64(bitPattern: seedNum.int64Value),
@@ -168,7 +239,16 @@ final class FirebaseMatchService: MatchService {
 
     /// 새 매치를 만들고(status=waiting) 상대(guest)가 들어올 때까지 대기한다.
     /// roomCode가 있으면 코드 기반(친구 초대) 방, nil이면 자동 대기열 방.
-    private func hostAndWait(difficulty: Difficulty, roomCode: String?, rule: RaceRule) async throws -> MatchInfo {
+    ///
+    /// 세 경로를 래치(ResumeLatch)로 경쟁시켜 '먼저 끝난 쪽'으로 이어간다(@MainActor에서 단일 resume 보장).
+    /// Firestore async 읽기는 Task 취소를 따르지 않아(firstResult 주석 참고) 멈춘 읽기를 구조적으로 끊을 수
+    /// 없으므로, 각 경로를 따로 띄우고 멈춘 작업은 그대로 버린다.
+    ///  (A) 푸시: 내 방에 상대가 입장(status=active)하면 내가 호스트로 매칭.
+    ///  (B) 재훑기(rescan): 큐를 주기적으로 다시 훑어, 거의 동시에 방을 만든 다른 호스트를 점유한다
+    ///      → 둘 다 호스트로 무한 대기하던 교착을 푼다(작은 id가 점유자=게스트, 큰 id가 호스트).
+    ///  (C) 타임아웃(waitTimeout): 제한 시간 내 아무도 없으면 noOpponent로 끝내 무한 로딩을 막는다(nil=무제한).
+    private func hostAndWait(difficulty: Difficulty, roomCode: String?, rule: RaceRule,
+                             rescan: Bool, waitTimeout: Double?) async throws -> MatchInfo {
         let seed = Int64.random(in: 0...Int64.max)
         let safeR = difficulty.rows / 2
         let safeC = difficulty.cols / 2
@@ -190,13 +270,14 @@ final class FirebaseMatchService: MatchService {
         if let roomCode { data["roomCode"] = roomCode }
         try await ref.setData(data)
 
-        // 상대가 들어와 status=active 가 될 때까지 스냅샷 리스너로 대기.
-        // 상대 id·이름을 리스너 스냅샷에서 바로 얻는다(명명된 DB 단일 getDocument 회피).
-        let (guestId, oppName): (String, String) = try await withCheckedThrowingContinuation { cont in
-            var resumed = false
-            let reg = ref.addSnapshotListener { snap, err in
+        let latch = ResumeLatch()
+        return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<MatchInfo, Error>) in
+            // (A) 내 방에 상대가 입장하면(status=active) 내가 호스트.
+            //     상대 id·이름을 스냅샷에서 바로 얻는다(명명된 DB 단일 getDocument 회피).
+            let reg = ref.addSnapshotListener { [weak self] snap, err in
+                guard let self else { return }
                 if let err {
-                    if !resumed { resumed = true; cont.resume(throwing: err) }
+                    if latch.claim() { self.listener?.remove(); self.listener = nil; cont.resume(throwing: err) }
                     return
                 }
                 guard let snap, snap.exists,
@@ -205,16 +286,181 @@ final class FirebaseMatchService: MatchService {
                 else { return }
                 let players = snap.get("players") as? [String: Any]
                 let name = (players?[gid] as? [String: Any])?["name"] as? String ?? "상대"
-                if !resumed { resumed = true; cont.resume(returning: (gid, name)) }
+                guard latch.claim() else { return }
+                self.listener?.remove(); self.listener = nil
+                self.matchRef = ref
+                self.opponentId = gid
+                self.isHost = true
+                self.round = 0
+                cont.resume(returning: MatchInfo(seed: UInt64(bitPattern: seed),
+                                                 difficulty: difficulty, safeR: safeR, safeC: safeC,
+                                                 opponentName: name, rule: rule, isHost: true))
             }
             self.listener = reg
-        }
-        listener?.remove(); listener = nil
-        opponentId = guestId
 
-        return MatchInfo(seed: UInt64(bitPattern: seed),
+            // (B) 큐를 주기적으로 다시 훑어 동시에 방을 만든 다른 호스트를 점유한다(작은 id만 점유자).
+            if rescan {
+                Task { @MainActor in
+                    while !latch.isClaimed {
+                        try? await Task.sleep(nanoseconds: 1_000_000_000)
+                        if latch.isClaimed { return }
+                        guard let claimed = try? await self.scanAndClaim(difficulty: difficulty, rule: rule,
+                                                                         hostRoom: ref) else { continue }
+                        if latch.claim() {
+                            // 내가 게스트로 매칭됨(claim()이 matchRef/opponentId/isHost 설정). 내 대기방은 정리.
+                            self.listener?.remove(); self.listener = nil
+                            try? await ref.delete()
+                            cont.resume(returning: claimed.info)
+                        } else {
+                            // 거의 동시에 내 방에도 입장 → 호스트로 이미 확정. 방금 점유한 방은 대기로 되돌린다.
+                            // 승자가 self 상태를 올바르게 세팅했으므로 self는 건드리지 않고 서버 문서만 복구한다.
+                            try? await claimed.room.updateData([
+                                "status": "waiting",
+                                "guestId": FieldValue.delete(),
+                                "players.\(self.myId)": FieldValue.delete()
+                            ])
+                        }
+                        return
+                    }
+                }
+            }
+
+            // (C) 제한 시간 초과 → 무한 로딩 대신 친절한 실패로 끝낸다.
+            if let waitTimeout {
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: UInt64(waitTimeout * 1_000_000_000))
+                    guard latch.claim() else { return }
+                    self.listener?.remove(); self.listener = nil
+                    try? await ref.delete()
+                    self.matchRef = nil
+                    cont.resume(throwing: MatchError.noOpponent)
+                }
+            }
+        }
+    }
+
+    // MARK: - 재대결(같은 상대와 한 판 더)
+
+    /// 양쪽이 모두 "다시하기"를 누르면 같은 매치 문서에서 새 시드로 재시작한다.
+    /// - 핸드셰이크: 각자 `players.<id>.rematch = 다음 라운드` 를 쓰고, 둘 다 같은 라운드를 원하면
+    ///   호스트가 새 시드/라운드를 써(advanceRound) 양쪽이 동일 보드를 받는다.
+    /// - 상대가 부전승 화면에서 "나가기"를 누르면(문서 삭제 또는 phase="left") `opponentLeft`로 throw.
+    /// - 내가 화면을 닫으면 leave()가 `cancelled`로 대기를 깨운다.
+    func rematch() async throws -> MatchInfo {
+        // 살아있는 매치(상대 id)가 없으면 같은 상대와 다시 할 수 없다.
+        guard let ref = matchRef, let oppId = opponentId else {
+            throw MatchError.opponentLeft
+        }
+        // 이전 레이스 리스너/보드 옵저버는 정리하되 문서·보드 노드는 유지한다.
+        listener?.remove(); listener = nil
+        #if canImport(FirebaseDatabase)
+        if let node = boardRef, let h = boardHandle { node.removeObserver(withHandle: h) }
+        if let node = eventsRef, let h = eventsHandle { node.removeObserver(withHandle: h) }
+        boardHandle = nil; boardRef = nil           // 다음 라운드에서 새 보드 노드(r<round>)로 다시 만든다
+        eventsHandle = nil; eventsRef = nil
+        #endif
+
+        let targetRound = round + 1
+
+        // 내 재대결 의사 표시 + 내 상태를 다음 판 준비 상태로 초기화.
+        try await ref.updateData([
+            "players.\(myId).rematch": targetRound,
+            "players.\(myId).progress": 0,
+            "players.\(myId).phase": "playing",
+            "players.\(myId).elapsed": 0,
+            "players.\(myId).score": 0
+        ])
+
+        let info: MatchInfo = try await withCheckedThrowingContinuation { cont in
+            self.rematchCont = cont
+            self.listener = ref.addSnapshotListener { [weak self] snap, err in
+                guard let self else { return }
+                if let err { self.resolveRematch(throwing: err); return }
+                // 문서가 사라짐(상대가 마지막으로 나가며 삭제) → 재대결 불가.
+                guard let snap, snap.exists else {
+                    self.resolveRematch(throwing: MatchError.opponentLeft); return
+                }
+                let players = snap.get("players") as? [String: Any]
+                let opp = players?[oppId] as? [String: Any]
+                // 상대가 "나감" 표시 → 재대결 불가.
+                if (opp?["phase"] as? String) == "left" {
+                    self.resolveRematch(throwing: MatchError.opponentLeft); return
+                }
+                // 새 라운드가 이미 시작됨(호스트가 새 시드를 씀) → 같은 보드로 시작.
+                let curRound = (snap.get("round") as? NSNumber)?.intValue ?? 0
+                if curRound >= targetRound {
+                    if let info = self.matchInfo(from: snap, oppId: oppId) {
+                        self.resolveRematch(returning: info)
+                    }
+                    return
+                }
+                // 양쪽 모두 같은 라운드를 원함 → 호스트가 새 시드/라운드를 쓴다(게스트는 대기).
+                // lastAdvancedRound 가드로 호스트가 같은 라운드를 두 번 쓰지(=다른 시드 두 개) 않게 한다.
+                let mine = (players?[self.myId] as? [String: Any])?["rematch"] as? NSNumber
+                let theirs = opp?["rematch"] as? NSNumber
+                if self.isHost, self.lastAdvancedRound < targetRound,
+                   mine?.intValue == targetRound, theirs?.intValue == targetRound {
+                    self.lastAdvancedRound = targetRound
+                    self.advanceRound(ref, oppId: oppId, to: targetRound)
+                }
+            }
+        }
+
+        round = targetRound
+        opponentDone = false
+        return info
+    }
+
+    /// 재대결 대기를 성공으로 깨운다(중복 호출 안전).
+    private func resolveRematch(returning info: MatchInfo) {
+        guard let cont = rematchCont else { return }
+        rematchCont = nil
+        listener?.remove(); listener = nil
+        cont.resume(returning: info)
+    }
+
+    /// 재대결 대기를 오류로 깨운다(상대 이탈/취소 등). 대기 중이 아니면 무동작.
+    private func resolveRematch(throwing error: Error) {
+        guard let cont = rematchCont else { return }
+        rematchCont = nil
+        listener?.remove(); listener = nil
+        cont.resume(throwing: error)
+    }
+
+    /// 호스트가 새 라운드를 연다 — 새 시드를 쓰고 양쪽 진행/재대결 표시를 초기화한다.
+    /// 난이도·규칙·시작 안전칸은 그대로(난이도 불변)라 그대로 둔다.
+    private func advanceRound(_ ref: DocumentReference, oppId: String, to round: Int) {
+        let seed = Int64.random(in: 0...Int64.max)
+        ref.updateData([
+            "round": round,
+            "seed": seed,
+            "players.\(myId).rematch": FieldValue.delete(),
+            "players.\(oppId).rematch": FieldValue.delete(),
+            "players.\(myId).progress": 0, "players.\(myId).phase": "playing",
+            "players.\(myId).elapsed": 0, "players.\(myId).score": 0,
+            "players.\(oppId).progress": 0, "players.\(oppId).phase": "playing",
+            "players.\(oppId).elapsed": 0, "players.\(oppId).score": 0,
+            // Firestore 폴백(공유 보드) 경로의 누적 필드 초기화. RTDB 경로는 라운드별 노드라 영향 없음.
+            "revealed": FieldValue.delete(),
+            "exploded": FieldValue.delete(),
+            "flags": FieldValue.delete()
+        ])
+    }
+
+    /// 매치 문서 스냅샷에서 MatchInfo를 만든다(재대결 후 새 시드 읽기용).
+    private func matchInfo(from snap: DocumentSnapshot, oppId: String) -> MatchInfo? {
+        guard let seedNum = snap.get("seed") as? NSNumber,
+              let diffRaw = snap.get("difficulty") as? String,
+              let difficulty = Difficulty(rawValue: diffRaw),
+              let safeR = (snap.get("safeR") as? NSNumber)?.intValue,
+              let safeC = (snap.get("safeC") as? NSNumber)?.intValue
+        else { return nil }
+        let rule = RaceRule(rawValue: snap.get("rule") as? String ?? "speed") ?? .speed
+        let players = snap.get("players") as? [String: Any]
+        let oppName = (players?[oppId] as? [String: Any])?["name"] as? String ?? "상대"
+        return MatchInfo(seed: UInt64(bitPattern: seedNum.int64Value),
                          difficulty: difficulty, safeR: safeR, safeC: safeC,
-                         opponentName: oppName, rule: rule, isHost: true)
+                         opponentName: oppName, rule: rule, isHost: isHost)
     }
 
     // MARK: - 레이스 동기화
@@ -275,10 +521,12 @@ final class FirebaseMatchService: MatchService {
     #endif
 
     #if canImport(FirebaseDatabase)
+    // 보드 노드는 라운드별로 분리한다(boards/<id>/r<round>). 재대결 시 새 라운드는 빈 노드라
+    // 이전 판의 열린 칸이 새 보드에 섞이지 않는다(rematch()가 boardRef 캐시를 비워 다시 만들게 한다).
     private var boardNode: DatabaseReference? {
         guard let id = matchRef?.documentID else { return nil }
         if let ref = boardRef { return ref }
-        boardRef = Database.database().reference().child("boards").child(id)
+        boardRef = Database.database().reference().child("boards").child(id).child("r\(round)")
         return boardRef
     }
 
@@ -386,6 +634,8 @@ final class FirebaseMatchService: MatchService {
     }
 
     func leave() {
+        // 재대결 합의를 기다리던 중이라면 취소로 깨워(대기 Task 누수 방지) 화면 닫힘에 맡긴다.
+        resolveRematch(throwing: MatchError.cancelled)
         listener?.remove(); listener = nil
         let ref = matchRef
         // 나 말고 아무도 안 남았으면(상대 없는 대기방이거나 상대도 이미 끝/나감) 문서·보드를 통째로 삭제한다.

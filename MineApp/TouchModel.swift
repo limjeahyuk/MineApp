@@ -306,7 +306,7 @@ final class TouchModel: ObservableObject {
         grid[r][c].isFlagged.toggle()
         onPushFlag?(r * size + c, grid[r][c].isFlagged)
         if grid[r][c].isFlagged { convertIfActive(r, c) }   // 변환기 활성 중이면 이 지뢰를 황금지뢰로
-        Haptics.tap()
+        Haptics.flagTap()
     }
 
     /// 파트너가 지뢰를 밟아 내 깃발 1개가 무작위로 떨어진다(닫힌 칸 복귀 + 동기화 해제).

@@ -17,6 +17,7 @@ final class RaceViewModel: ObservableObject {
     @Published private(set) var match: MatchInfo?
     @Published private(set) var roomCode: String?      // 방 만들기 시 발급된 코드
     @Published private(set) var failure: MatchError?   // 매칭 실패(코드 오류 등)
+    @Published private(set) var rematching = false     // 같은 상대와 재대결 합의를 기다리는 중
 
     let game = GameModel()
     private let service: MatchService
@@ -140,12 +141,46 @@ final class RaceViewModel: ObservableObject {
         }
     }
 
+    /// "다시하기". 코드로 만난 상대(host/join)는 같은 상대와 자동 재대결하고,
+    /// 랜덤/봇은 기존처럼 새 상대를 찾는다.
     func rematch() {
-        service.leave()
-        // 참가(코드)는 방이 이미 소비됐으므로 매칭된 난이도로 자동 매칭 전환
         switch mode {
-        case .join: start(.quick(match?.difficulty ?? .intermediate, match?.rule ?? .speed))
-        default:    start(mode)
+        case .host, .join: startRematch()
+        default:           service.leave(); start(mode)
+        }
+    }
+
+    /// 같은 상대와 재대결 — 서버 핸드셰이크(양쪽이 모두 누르면 성사)를 기다린다.
+    private func startRematch() {
+        flow = .searching
+        rematching = true
+        result = nil
+        opponentLeft = false
+        afkWarning = false
+        shouldExit = false
+        roomCode = nil
+        failure = nil
+        opponent = OpponentStatus()
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let info = try await self.service.rematch()
+                self.match = info
+                self.rematching = false
+                self.game.difficulty = info.difficulty
+                self.game.startSeededGame(seed: info.seed, safeR: info.safeR, safeC: info.safeC,
+                                          rule: info.rule, shared: info.rule.sharesBoard)
+                self.flow = .racing
+                self.service.beginRace()
+                self.startAfkTimer()
+            } catch is CancellationError {
+                self.rematching = false
+            } catch MatchError.cancelled {
+                self.rematching = false   // 내가 화면을 닫음 — 닫힘 흐름에 맡김
+            } catch {
+                self.rematching = false
+                self.failure = (error as? MatchError) ?? .opponentLeft
+            }
         }
     }
 

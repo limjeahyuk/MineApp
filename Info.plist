@@ -74,6 +74,17 @@
 				<string>com.googleusercontent.apps.470995040821-9b5mt4bfebc47ippul9240q0fo7p31co</string>
 			</array>
 		</dict>
+		<!-- 방 초대 딥링크용 커스텀 스킴 (mineapp://join?g=…&c=…). DeepLink.swift의 InviteLink.scheme과 일치. -->
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>com.imjaehyeog.MineApp.invite</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>mineapp</string>
+			</array>
+		</dict>
 	</array>
 </dict>
 </plist>

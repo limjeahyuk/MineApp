@@ -94,11 +94,12 @@ struct MineAppApp: App {
                     }
                     #endif
                 }
-                // Google 로그인 OAuth 콜백 처리
+                // 외부 URL 처리: ① Google 로그인 OAuth 콜백, ② 방 초대 딥링크(mineapp://)
                 .onOpenURL { url in
                     #if canImport(GoogleSignIn)
-                    _ = GIDSignIn.sharedInstance.handle(url)
+                    if GIDSignIn.sharedInstance.handle(url) { return }
                     #endif
+                    DeepLinkRouter.shared.handle(url)
                 }
         }
     }

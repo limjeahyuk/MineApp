@@ -113,7 +113,13 @@ struct MultiplayerView: View {
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundColor(Theme.text)
 
-                if case .host = mode {
+                if vm.rematching {
+                    // 재대결 중엔 코드를 다시 띄우지 않는다 — 같은 상대와 바로 이어 붙는다.
+                    Text(isCoop ? "같은 파트너와 다시 시작할게요" : "같은 상대와 다시 시작할게요")
+                        .font(.system(size: 13))
+                        .foregroundColor(Theme.textSecondary)
+                        .multilineTextAlignment(.center)
+                } else if case .host = mode {
                     roomCodeBlock
                 } else {
                     Text(isCoopLaunch ? "같은 보드를 둘이서 함께 푸는 협동" : "같은 보드로 동시에 겨루는 레이스")
@@ -131,6 +137,7 @@ struct MultiplayerView: View {
     }
 
     private var searchingTitle: String {
+        if vm.rematching { return isCoop ? "파트너를 기다리는 중…" : "상대를 기다리는 중…" }
         switch mode {
         case .bot:   return isCoopLaunch ? "봇 파트너와 준비 중…" : "봇과 매칭 중…"
         case .host:  return isCoopLaunch ? "파트너 입장을 기다리는 중…" : "상대 입장을 기다리는 중…"
@@ -162,7 +169,7 @@ struct MultiplayerView: View {
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundColor(Theme.text)
                     }
-                    ShareLink(item: "지뢰찾기 대전에 들어와요! 방 코드: \(code)") {
+                    ShareLink(item: "지뢰찾기 대전에 들어와요! 방 코드: \(code)\n\(InviteLink.webURL(game: .mine, code: code))") {
                         Label("공유", systemImage: "square.and.arrow.up")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundColor(Theme.text)

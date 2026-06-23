@@ -19,6 +19,9 @@ GoogleService-Info.plist
 # Claude Code (개인 로컬 설정 — 커밋 금지)
 .claude/settings.local.json
 
+# Firebase Hosting (배포 캐시 — 커밋 금지)
+.firebase/
+
 # Misc
 *.hmap
 *.ipa

@@ -22,6 +22,7 @@ final class TouchRaceViewModel: ObservableObject {
     @Published private(set) var result: RaceResult?
     @Published private(set) var roomCode: String?
     @Published private(set) var failure: MatchError?
+    @Published private(set) var rematching = false     // 같은 상대와 재대결 합의를 기다리는 중
     @Published private(set) var opponentName = "상대"
     @Published private(set) var opponentLeft = false
     /// 파트너가 울린 확성기 화살표(잠시 떴다 사라짐). 보드 뷰가 방향을 그린다.
@@ -115,11 +116,38 @@ final class TouchRaceViewModel: ObservableObject {
         }
     }
 
+    /// "다시하기". 코드로 만난 파트너(host/join)는 같은 파트너와 자동 재대결, 랜덤은 새 파트너를 찾는다.
     func rematch() {
-        service.leave()
         switch entry {
-        case .join: start(.quick)   // 방은 이미 소비 → 랜덤 매칭으로
-        default:    start(entry)
+        case .host, .join: startRematch()
+        case .quick:       service.leave(); start(.quick)
+        }
+    }
+
+    /// 같은 파트너와 재대결 — 서버 핸드셰이크(양쪽이 모두 누르면 성사)를 기다린다.
+    private func startRematch() {
+        flow = .searching
+        rematching = true
+        result = nil; roomCode = nil; failure = nil
+        opponent = OpponentStatus(); opponentLeft = false
+        pings.removeAll()
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let info = try await self.service.rematch()
+                self.opponentName = info.opponentName
+                self.rematching = false
+                self.game.startShared(seed: info.seed, asHost: info.isHost)
+                self.flow = .racing
+                self.service.beginRace()
+            } catch is CancellationError {
+                self.rematching = false
+            } catch MatchError.cancelled {
+                self.rematching = false
+            } catch {
+                self.rematching = false
+                self.failure = (error as? MatchError) ?? .opponentLeft
+            }
         }
     }
 

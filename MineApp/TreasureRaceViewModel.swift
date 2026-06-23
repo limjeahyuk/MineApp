@@ -22,8 +22,10 @@ final class TreasureRaceViewModel: ObservableObject {
     @Published private(set) var result: RaceResult?
     @Published private(set) var roomCode: String?      // 방 만들기 시 발급된 코드
     @Published private(set) var failure: MatchError?   // 매칭 실패(코드 오류 등)
+    @Published private(set) var rematching = false     // 같은 상대와 재대결 합의를 기다리는 중
     @Published private(set) var opponentName = "상대"
     @Published private(set) var opponentLeft = false   // 상대가 도중에 나감(부전승)
+    @Published private(set) var opponentFailedByMines = false  // 상대가 지뢰를 너무 많이 밟아 자멸(나의 승)
 
     let game = TreasureModel(size: 51)
     private let service: MatchService
@@ -76,6 +78,7 @@ final class TreasureRaceViewModel: ObservableObject {
         failure = nil
         opponent = OpponentStatus()
         opponentLeft = false
+        opponentFailedByMines = false
         Task { [weak self] in
             guard let self else { return }
             do {
@@ -102,11 +105,37 @@ final class TreasureRaceViewModel: ObservableObject {
         }
     }
 
+    /// "다시하기". 코드로 만난 상대(host/join)는 같은 상대와 자동 재대결, 랜덤은 새 상대를 찾는다.
     func rematch() {
-        service.leave()
         switch entry {
-        case .join: start(.quick)   // 방은 이미 소비 → 랜덤 매칭으로
-        default:    start(entry)
+        case .host, .join: startRematch()
+        case .quick:       service.leave(); start(.quick)
+        }
+    }
+
+    /// 같은 상대와 재대결 — 서버 핸드셰이크(양쪽이 모두 누르면 성사)를 기다린다.
+    private func startRematch() {
+        flow = .searching
+        rematching = true
+        result = nil; roomCode = nil; failure = nil
+        opponent = OpponentStatus(); opponentLeft = false; opponentFailedByMines = false
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let info = try await self.service.rematch()
+                self.opponentName = info.opponentName
+                self.rematching = false
+                self.game.startShared(seed: info.seed, asHost: info.isHost)
+                self.flow = .racing
+                self.service.beginRace()
+            } catch is CancellationError {
+                self.rematching = false
+            } catch MatchError.cancelled {
+                self.rematching = false
+            } catch {
+                self.rematching = false
+                self.failure = (error as? MatchError) ?? .opponentLeft
+            }
         }
     }
 
@@ -117,6 +146,10 @@ final class TreasureRaceViewModel: ObservableObject {
         if state == .won {
             service.report(progress: 1, phase: .won, elapsed: game.elapsed, score: 0)
             finish(.win)   // 보물을 먼저 열면 승
+        } else if state == .lost, game.failedByMines {
+            // 지뢰를 너무 많이 밟아 자멸 → 상대에게 알리고 패배(상대가 보물로 이긴 경우는 handleOpponent가 처리).
+            service.report(progress: game.progress, phase: .lost, elapsed: game.elapsed, score: 0)
+            finish(.lose)
         }
     }
 
@@ -133,7 +166,11 @@ final class TreasureRaceViewModel: ObservableObject {
     private func handleOpponent(_ status: OpponentStatus) {
         opponent = status
         guard flow == .racing, result == nil else { return }
-        if status.phase == .won { finish(.lose) }   // 상대가 먼저 보물 발견 → 패
+        if status.phase == .won { finish(.lose) }          // 상대가 먼저 보물 발견 → 패
+        else if status.phase == .lost {                    // 상대가 지뢰 5번 밟고 자멸 → 승
+            opponentFailedByMines = true
+            finish(.win)
+        }
     }
 
     private func handleOpponentLeft() {

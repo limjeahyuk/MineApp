@@ -62,6 +62,10 @@ final class RankingStore: ObservableObject {
     /// 시작 지급 없이 뽑기로만 얻는다. UserDefaults + (연동 시) 클라우드 백업.
     @Published private(set) var ownedConverters: Int = 0
 
+    /// 구매한 색상 테마(스킨) id 집합. 기본 테마(classic)는 항상 포함된다.
+    /// 코인으로 구매하는 영구 자산이라 아이템과 같은 방식으로 UserDefaults + (연동 시) 클라우드 백업한다.
+    @Published private(set) var ownedThemeIDs: Set<String> = ["classic"]
+
     /// 보상형 광고 하루 최대 시청(=보상) 횟수.
     static let dailyAdLimit = 5
     /// 광고 1회 시청 보상 코인 수.
@@ -74,8 +78,12 @@ final class RankingStore: ObservableObject {
     static let startingMegaphones = 5
     /// 뽑기 1회 비용(코인).
     static let drawCost = 30
+    /// x3 뽑기 비용(코인) — 1회 비용의 3배.
+    static let tripleDrawCost = drawCost * 3
     /// 황금지뢰 1개 발견 보상(코인).
     static let goldenMineReward = 10
+    /// 색상 테마(스킨) 1개 구매 비용(코인). 모든 유료 테마 공통.
+    static let themeCost = 1000
 
     /// 기기 고유 ID(내 랭킹 기록 식별용). 계정 삭제 시 새로 발급해 이전 기록과 분리한다.
     private(set) var deviceId: String
@@ -110,6 +118,7 @@ final class RankingStore: ObservableObject {
         static let ownedMegaphones  = "shop.ownedMegaphones"
         static let starterMegaphonesGranted = "shop.starterMegaphonesGranted"   // 시작 확성기 1회 지급 여부
         static let ownedConverters  = "shop.ownedConverters"   // 보유 변환기 수(시작 지급 없음)
+        static let ownedThemes      = "shop.ownedThemes"       // 구매한 색상 테마 id 목록
     }
 
     private init() {
@@ -157,6 +166,8 @@ final class RankingStore: ObservableObject {
             defaults.set(true, forKey: Keys.starterMegaphonesGranted)
         }
         ownedConverters = defaults.integer(forKey: Keys.ownedConverters)   // 변환기: 시작 지급 없이 뽑기로만 획득
+        // 색상 테마: 저장된 구매 목록 + 기본(classic)은 항상 포함.
+        ownedThemeIDs = Set(defaults.stringArray(forKey: Keys.ownedThemes) ?? []).union(["classic"])
         adsWatchedToday = defaults.integer(forKey: Keys.adsWatchedToday)
         adRewardDay     = defaults.string(forKey: Keys.adRewardDay) ?? ""
         rollOverAdDayIfNeeded()   // 마지막 시청 이후 날짜가 지났으면 오늘 횟수를 리셋
@@ -249,6 +260,8 @@ final class RankingStore: ObservableObject {
 
     /// 뽑기가 가능한지(코인이 충분한지).
     var canDraw: Bool { coins >= Self.drawCost }
+    /// x3 뽑기가 가능한지(코인이 충분한지).
+    var canDrawTriple: Bool { coins >= Self.tripleDrawCost }
 
     /// 뽑기 1회 — 코인이 충분하면 비용을 차감하고 뽑힌 아이템을 보유에 넣어 돌려준다.
     /// 코인이 모자라면 아무것도 하지 않고 nil. 추첨은 `GachaItem.drawPercent` 확률 분포를 따른다
@@ -256,18 +269,41 @@ final class RankingStore: ObservableObject {
     func draw() -> GachaItem? {
         guard spendCoins(Self.drawCost) else { return nil }
         let item = GachaItem.weightedRandom()
+        grant(item)
+        backupIfLinked()
+        return item
+    }
+
+    /// x3 뽑기 — 코인 3배(`tripleDrawCost`)를 한 번에 차감하고 3개를 뽑는다(슬롯머신 연출용).
+    /// 3개가 모두 같으면 '잭팟': 보유에 모든 아이템을 3개씩 더 넣는다(히든 보상).
+    /// 그 외에는 뽑힌 3개를 그대로 보유에 넣는다. 코인이 모자라면 nil.
+    /// 추첨은 단일 뽑기와 같은 `GachaItem.drawPercent` 확률을 3번 독립으로 따른다.
+    func drawTriple() -> TripleDrawResult? {
+        guard spendCoins(Self.tripleDrawCost) else { return nil }
+        let reels = [GachaItem.weightedRandom(), .weightedRandom(), .weightedRandom()]
+        let jackpot = reels.allSatisfy { $0 == reels[0] }
+        if jackpot {
+            for item in GachaItem.allCases { grant(item, count: 3) }   // 히든: 모든 아이템 3개씩
+        } else {
+            for item in reels { grant(item) }
+        }
+        backupIfLinked()
+        return TripleDrawResult(reels: reels, jackpot: jackpot)
+    }
+
+    /// 뽑힌 아이템을 보유 인벤토리에 더해 저장한다(클라우드 백업은 호출부에서 한 번에 처리).
+    private func grant(_ item: GachaItem, count: Int = 1) {
         switch item {
         case .flag:
-            ownedFlags += 1
+            ownedFlags += count
             defaults.set(ownedFlags, forKey: Keys.ownedFlags)
         case .megaphone:
-            ownedMegaphones += 1
+            ownedMegaphones += count
             defaults.set(ownedMegaphones, forKey: Keys.ownedMegaphones)
         case .converter:
-            ownedConverters += 1
+            ownedConverters += count
             defaults.set(ownedConverters, forKey: Keys.ownedConverters)
         }
-        return item
     }
 
     /// 자동깃발 1개 소비(게임에서 사용). 보유가 있으면 차감·저장·백업 후 true, 없으면 false.
@@ -298,6 +334,28 @@ final class RankingStore: ObservableObject {
         defaults.set(ownedConverters, forKey: Keys.ownedConverters)
         backupIfLinked()
         return true
+    }
+
+    // MARK: - 색상 테마(스킨) 구매
+
+    /// 해당 색상 테마를 보유 중인지.
+    func ownsTheme(_ id: String) -> Bool { ownedThemeIDs.contains(id) }
+
+    /// 색상 테마 구매 — 코인이 충분하면 비용(`themeCost`)을 차감하고 보유에 추가한다.
+    /// 이미 보유 중이거나 잔액이 부족하면 아무것도 하지 않고 false(코인 차감도 없음).
+    @discardableResult
+    func purchaseTheme(_ id: String) -> Bool {
+        guard !ownedThemeIDs.contains(id) else { return false }
+        guard spendCoins(Self.themeCost) else { return false }   // 잔액 부족 → 구매 취소
+        ownedThemeIDs.insert(id)
+        persistThemes()
+        backupIfLinked()
+        return true
+    }
+
+    /// 보유 테마 목록을 UserDefaults에 저장한다(클라우드 백업은 호출부에서 처리).
+    private func persistThemes() {
+        defaults.set(Array(ownedThemeIDs), forKey: Keys.ownedThemes)
     }
 
     /// 날짜("yyyy-MM-dd")가 바뀌었으면 오늘 시청 횟수를 0으로 리셋한다.
@@ -424,6 +482,7 @@ final class RankingStore: ObservableObject {
             ownedFlags: ownedFlags,
             ownedMegaphones: ownedMegaphones,
             ownedConverters: ownedConverters,
+            ownedThemeIDs: Array(ownedThemeIDs),
             touchBest: touchBest,
             lastSyncedDeviceId: deviceId)
         await backup.save(uid: uid, data: snapshot)
@@ -484,6 +543,11 @@ final class RankingStore: ObservableObject {
         defaults.set(ownedFlags, forKey: Keys.ownedFlags)
         defaults.set(ownedMegaphones, forKey: Keys.ownedMegaphones)
         defaults.set(ownedConverters, forKey: Keys.ownedConverters)
+
+        // 색상 테마: 영구 해금이므로 기기와 무관하게 합집합(어느 쪽에서 산 것도 잃지 않게). classic은 항상 포함.
+        ownedThemeIDs.formUnion(remote.ownedThemeIDs)
+        ownedThemeIDs.insert("classic")
+        persistThemes()
 
         // 협동 최고 기록: 기기와 무관하게 "더 빠른(작은) 쪽"을 남긴다(기록은 합산이 아니라 최선값).
         if let remoteTouch = remote.touchBest {
@@ -552,6 +616,10 @@ final class RankingStore: ObservableObject {
         defaults.set(true, forKey: Keys.starterMegaphonesGranted)
         ownedConverters = 0
         defaults.set(0, forKey: Keys.ownedConverters)
+        // 색상 테마: 기본만 남기고 적용 테마도 클래식으로 되돌린다.
+        ownedThemeIDs = ["classic"]
+        persistThemes()
+        AppThemeManager.shared.selectedID = "classic"
 
         // 광고/동기화 상태
         adsWatchedToday = 0
@@ -703,6 +771,7 @@ struct UserBackupData {
     var ownedFlags: Int            // 보유 자동깃발 수.
     var ownedMegaphones: Int       // 보유 확성기 수(‘너에게 닿기를’ 전용).
     var ownedConverters: Int       // 보유 변환기 수(모든 모드 공용).
+    var ownedThemeIDs: [String]    // 구매한 색상 테마 id 목록.
     var touchBest: Int?            // "너에게 닿기를"(협동) 최고 기록(초). 없으면 nil.
     var lastSyncedDeviceId: String
 }
@@ -736,6 +805,7 @@ final class UserBackupService {
                 "ownedFlags": data.ownedFlags,
                 "ownedMegaphones": data.ownedMegaphones,
                 "ownedConverters": data.ownedConverters,
+                "ownedThemeIDs": data.ownedThemeIDs,
                 "touchBest": data.touchBest ?? 0,   // 0 = 미기록(로드 시 nil로 환원)
                 "lastSyncedDeviceId": data.lastSyncedDeviceId,
                 "schemaVersion": Self.schemaVersion,
@@ -775,6 +845,7 @@ final class UserBackupService {
                 ownedFlags: (d["ownedFlags"] as? NSNumber)?.intValue ?? 0,
                 ownedMegaphones: (d["ownedMegaphones"] as? NSNumber)?.intValue ?? 0,
                 ownedConverters: (d["ownedConverters"] as? NSNumber)?.intValue ?? 0,
+                ownedThemeIDs: d["ownedThemeIDs"] as? [String] ?? ["classic"],
                 touchBest: touch > 0 ? touch : nil,
                 lastSyncedDeviceId: d["lastSyncedDeviceId"] as? String ?? "")
         } catch {

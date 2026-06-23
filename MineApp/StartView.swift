@@ -52,11 +52,17 @@ struct RootView: View {
     @State private var launch: GameLaunch? = nil
     /// 사용자가 고른 화면 테마. 루트에서 적용하면 시트를 포함한 앱 전체에 반영된다.
     @ObservedObject private var theme = ThemeManager.shared
+    /// 적용 중인 색상 테마(스킨). 루트에서 관찰해 시작 시 저장된 테마를 반영하고, 바뀌면 화면을 다시 그린다.
+    @ObservedObject private var appTheme = AppThemeManager.shared
+    /// 방 초대 딥링크(mineapp://)로 들어온 입장 요청을 받아 해당 방으로 들어간다.
+    @ObservedObject private var deepLink = DeepLinkRouter.shared
 
     var body: some View {
         ZStack {
             if let launch {
                 gameView(for: launch)
+                    // 딥링크로 다른 방에 들어올 때 화면 정체성을 바꿔 새 매칭이 깨끗하게 시작되게 한다.
+                    .id(launch.id)
                     .transition(.opacity)
             } else {
                 StartView(onLaunch: start)
@@ -65,6 +71,17 @@ struct RootView: View {
         }
         // system이면 nil → 기기 설정을 따르고, light/dark면 그 모드로 고정한다.
         .preferredColorScheme(theme.mode.colorScheme)
+        // 콜드 런치: onOpenURL이 화면보다 먼저 도착해 보관해 둔 입장 요청을 소비한다.
+        .onAppear(perform: consumePendingDeepLink)
+        // 웜 런치(앱 실행 중 링크 탭): 새 입장 요청이 들어오면 소비한다.
+        .onChange(of: deepLink.pendingLaunch?.id) { _, _ in consumePendingDeepLink() }
+    }
+
+    /// 대기 중인 딥링크 입장 요청이 있으면 해당 방으로 전환하고 비운다.
+    private func consumePendingDeepLink() {
+        guard let pending = deepLink.pendingLaunch else { return }
+        deepLink.pendingLaunch = nil
+        start(pending)
     }
 
     @ViewBuilder
@@ -1166,12 +1183,15 @@ private struct ProfileView: View {
 
 // MARK: - 환경설정
 
-/// 환경설정 시트 — 화면 테마 + 햅틱(진동) on/off.
+/// 환경설정 시트 — 화면 테마 + 공용 햅틱·깃발 진동 on/off.
 private struct SettingsView: View {
     let onClose: () -> Void
     @ObservedObject private var theme = ThemeManager.shared
+    /// 적용 중인 색상 테마. 바뀌면 시트 배경까지 즉시 다시 그리도록 관찰한다.
+    @ObservedObject private var appTheme = AppThemeManager.shared
 
     @State private var hapticsOn = Haptics.isEnabled
+    @State private var flagHapticsOn = Haptics.isFlagEnabled
 
     private let sheetBackground = Theme.surface
     private let accent = Color(red: 0.25, green: 0.55, blue: 0.95)
@@ -1181,6 +1201,7 @@ private struct SettingsView: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 20) {
                     themeSection
+                    ColorThemeGallery()
                     hapticsSection
                     Spacer(minLength: 0)
                 }
@@ -1237,21 +1258,213 @@ private struct SettingsView: View {
             Text("게임")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundColor(Theme.textSecondary)
-            Toggle(isOn: $hapticsOn) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("진동(햅틱)")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundColor(Theme.text)
-                    Text("칸 열기·깃발·결과 시 진동")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(Theme.textSecondary)
+            hapticToggle(isOn: $hapticsOn,
+                         title: "진동(햅틱)",
+                         subtitle: "칸 열기·결과 시 진동") { Haptics.isEnabled = $0 }
+            hapticToggle(isOn: $flagHapticsOn,
+                         title: "깃발 꽂으면 진동",
+                         subtitle: "깃발을 꽂거나 뺄 때 진동") { Haptics.isFlagEnabled = $0 }
+        }
+    }
+
+    /// 햅틱 토글 한 줄 — 제목/부제 + on/off 저장 콜백.
+    private func hapticToggle(isOn: Binding<Bool>,
+                              title: String,
+                              subtitle: String,
+                              onChange: @escaping (Bool) -> Void) -> some View {
+        Toggle(isOn: isOn) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(Theme.text)
+                Text(subtitle)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(Theme.textSecondary)
+            }
+        }
+        .tint(accent)
+        .onChange(of: isOn.wrappedValue) { _, on in onChange(on) }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Theme.fill))
+    }
+}
+
+// MARK: - 색상 테마 갤러리
+
+/// 색상 테마(스킨) 갤러리 — 보유한 테마는 탭으로 바로 적용하고, 미보유는 1000코인에 구매한다.
+/// 보유 여부·코인은 `RankingStore`, 적용 중인 테마는 `AppThemeManager`에서 읽는다.
+private struct ColorThemeGallery: View {
+    @ObservedObject private var store = RankingStore.shared
+    @ObservedObject private var appTheme = AppThemeManager.shared
+    /// 구매 확인을 기다리는 테마(있으면 확인 다이얼로그 표시).
+    @State private var pending: ColorTheme?
+    /// 하단에 잠깐 떴다 사라지는 안내.
+    @State private var toast: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            header
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    ForEach(ColorTheme.all) { card($0) }
+                }
+                .padding(.horizontal, 2).padding(.vertical, 2)
+            }
+            Text("테마를 구매하면 앱 전체 색이 바뀌어요. 보유한 테마는 언제든 바꿀 수 있어요.")
+                .font(.system(size: 11))
+                .foregroundColor(Theme.textTertiary)
+        }
+        .confirmationDialog("테마 구매", isPresented: Binding(
+            get: { pending != nil },
+            set: { if !$0 { pending = nil } }
+        ), presenting: pending) { theme in
+            Button("\(RankingStore.themeCost.formatted())코인에 구매") { buy(theme) }
+            Button("취소", role: .cancel) {}
+        } message: { theme in
+            Text("‘\(theme.name)’ 테마를 \(RankingStore.themeCost.formatted())코인에 구매합니다.\n지금 \(store.coins.formatted())코인 보유 중이에요.")
+        }
+        .overlay(alignment: .bottom) {
+            if let toast {
+                Text(toast)
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 18).padding(.vertical, 10)
+                    .background(Capsule().fill(Color.black.opacity(0.82)))
+                    .padding(.bottom, 8)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(response: 0.35, dampingFraction: 0.8), value: toast)
+    }
+
+    /// 섹션 제목 + 현재 코인 잔액.
+    private var header: some View {
+        HStack {
+            Text("색상 테마")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(Theme.textSecondary)
+            Spacer()
+            HStack(spacing: 4) {
+                GoldenMineIcon(size: 13)
+                Text(store.coins.formatted())
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundColor(Theme.textSecondary)
+                    .contentTransition(.numericText())
+            }
+        }
+    }
+
+    /// 테마 한 장(미리보기 + 이름 + 상태). 선택된 테마는 대표색 테두리로 강조한다.
+    private func card(_ theme: ColorTheme) -> some View {
+        let owned = store.ownsTheme(theme.id)
+        let selected = appTheme.selectedID == theme.id
+        return Button {
+            tap(theme)
+        } label: {
+            VStack(spacing: 8) {
+                preview(theme, owned: owned)
+                Text(theme.name)
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundColor(Theme.text)
+                status(theme, owned: owned, selected: selected)
+            }
+            .frame(width: 96)
+            .padding(.vertical, 10)
+            .background(
+                RoundedRectangle(cornerRadius: 16)
+                    .fill(Theme.fill)
+                    .overlay(RoundedRectangle(cornerRadius: 16)
+                        .stroke(selected ? theme.accent : Theme.border.opacity(0.4),
+                                lineWidth: selected ? 2 : 1))
+            )
+        }
+        .buttonStyle(.plain)
+        .animation(.snappy, value: selected)
+    }
+
+    /// 테마 고유색으로 만든 미니 보드 미리보기. 미보유면 자물쇠를 덮는다.
+    private func preview(_ theme: ColorTheme, owned: Bool) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 12)
+                .fill(theme.swatch(0.13))
+                .overlay(alignment: .bottomTrailing) {
+                    Circle().fill(theme.accent).frame(width: 12, height: 12).padding(6)
+                }
+            VStack(spacing: 4) {
+                ForEach(0..<2, id: \.self) { _ in
+                    HStack(spacing: 4) {
+                        ForEach(0..<2, id: \.self) { _ in
+                            RoundedRectangle(cornerRadius: 4)
+                                .fill(theme.swatch(0.30))
+                                .frame(width: 16, height: 16)
+                        }
+                    }
                 }
             }
-            .tint(accent)
-            .onChange(of: hapticsOn) { _, on in Haptics.isEnabled = on }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Theme.fill))
+            if !owned {
+                RoundedRectangle(cornerRadius: 12).fill(Color.black.opacity(0.30))
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundColor(.white.opacity(0.95))
+            }
+        }
+        .frame(width: 72, height: 56)
+    }
+
+    /// 카드 하단 상태 — 사용 중 / 적용하기 / 가격(미보유).
+    @ViewBuilder
+    private func status(_ theme: ColorTheme, owned: Bool, selected: Bool) -> some View {
+        if selected {
+            HStack(spacing: 3) {
+                Image(systemName: "checkmark.circle.fill")
+                Text("사용 중")
+            }
+            .font(.system(size: 11, weight: .bold))
+            .foregroundColor(theme.accent)
+        } else if owned {
+            Text("적용하기")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundColor(Theme.textSecondary)
+        } else {
+            HStack(spacing: 3) {
+                GoldenMineIcon(size: 11)
+                Text(RankingStore.themeCost.formatted())
+            }
+            .font(.system(size: 11, weight: .bold))
+            .foregroundColor(Theme.text)
+        }
+    }
+
+    /// 카드 탭 — 보유 중이면 바로 적용, 아니면 구매 확인 다이얼로그를 띄운다.
+    private func tap(_ theme: ColorTheme) {
+        Haptics.tap()
+        if store.ownsTheme(theme.id) {
+            appTheme.select(theme.id)
+        } else {
+            pending = theme
+        }
+    }
+
+    /// 구매 확정 — 코인이 충분하면 구매하고 곧바로 적용한다. 모자라면 안내만.
+    private func buy(_ theme: ColorTheme) {
+        guard store.coins >= RankingStore.themeCost else {
+            Haptics.notify(.error)
+            showToast("코인이 부족해요 · 상점에서 충전할 수 있어요")
+            return
+        }
+        if store.purchaseTheme(theme.id) {
+            Haptics.notify(.success)
+            appTheme.select(theme.id)
+            showToast("‘\(theme.name)’ 테마를 적용했어요!")
+        }
+    }
+
+    /// 하단 토스트를 잠깐 띄웠다 자동으로 내린다.
+    private func showToast(_ msg: String) {
+        toast = msg
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
+            if toast == msg { toast = nil }
         }
     }
 }

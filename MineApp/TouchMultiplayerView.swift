@@ -95,7 +95,13 @@ struct TouchMultiplayerView: View {
                 Text(searchingTitle)
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundColor(Theme.text)
-                if case .host = entry {
+                if vm.rematching {
+                    // 재대결 중엔 코드를 다시 띄우지 않는다 — 같은 파트너와 바로 이어 붙는다.
+                    Text("같은 파트너와 다시 시작할게요")
+                        .font(.system(size: 13))
+                        .foregroundColor(Theme.textSecondary)
+                        .multilineTextAlignment(.center)
+                } else if case .host = entry {
                     roomCodeBlock
                 } else {
                     Text("서로 길을 뚫어 만나면 둘 다 성공이에요")
@@ -113,6 +119,7 @@ struct TouchMultiplayerView: View {
     }
 
     private var searchingTitle: String {
+        if vm.rematching { return "파트너를 기다리는 중…" }
         switch entry {
         case .host:  return "파트너 입장을 기다리는 중…"
         case .join:  return "방에 입장 중…"
@@ -142,7 +149,7 @@ struct TouchMultiplayerView: View {
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundColor(Theme.text)
                     }
-                    ShareLink(item: "‘너에게 닿기를’ 같이 해요! 방 코드: \(code)") {
+                    ShareLink(item: "‘너에게 닿기를’ 같이 해요! 방 코드: \(code)\n\(InviteLink.webURL(game: .touch, code: code))") {
                         Label("공유", systemImage: "square.and.arrow.up")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundColor(Theme.text)

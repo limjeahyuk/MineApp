@@ -42,7 +42,7 @@ struct CellView: View {
     }
 
     private func flagAction() {
-        Haptics.tap()
+        Haptics.flagTap()
         onFlag()
     }
 

@@ -83,12 +83,16 @@ enum MatchError: LocalizedError {
     case roomNotFound        // 코드에 해당하는 대기 방 없음(없거나 이미 참 / 만료)
     case roomFull            // 방이 이미 다른 상대로 채워짐
     case cancelled           // 사용자가 취소
+    case opponentLeft        // 재대결 대기 중 상대가 나감(같은 상대와 다시 할 수 없음)
+    case noOpponent          // 자동 매칭에서 제한 시간 내 상대를 찾지 못함(무한 로딩 방지)
 
     var errorDescription: String? {
         switch self {
         case .roomNotFound: return "해당 코드의 방을 찾을 수 없어요"
         case .roomFull:     return "이미 다른 상대가 입장한 방이에요"
         case .cancelled:    return "취소되었습니다"
+        case .opponentLeft: return "상대가 게임에서 나갔어요"
+        case .noOpponent:   return "상대를 찾지 못했어요. 잠시 후 다시 시도해 주세요"
         }
     }
 }
@@ -127,6 +131,9 @@ protocol MatchService: AnyObject {
     func createRoom(difficulty: Difficulty, rule: RaceRule) async throws -> MatchInfo
     /// 코드로 참가(게스트): 매칭되면 호스트와 동일한 MatchInfo 반환
     func joinRoom(code: String) async throws -> MatchInfo
+    /// 같은 상대와 한 판 더(다시하기). 양쪽이 모두 호출하면 같은 매치에서 새 보드로 재시작한다.
+    /// 상대가 나가거나(부전승 화면에서 나가기) 취소되면 throw 한다.
+    func rematch() async throws -> MatchInfo
     /// 매치 시작 후 상대 관찰/시뮬레이션 시작
     func beginRace()
     /// 내 진행률·점수·결과를 상대에게 알림(실제 서버용; 목에선 무시)
@@ -163,6 +170,7 @@ final class MockMatchService: MatchService {
     private var elapsed = 0
     private let finishAt: Int   // 상대가 완료하는 시각(초)
     private var rule: RaceRule = .speed
+    private var lastDifficulty: Difficulty = .intermediate   // 재대결 시 같은 난이도 재사용
     private var mineGoal = 10   // 지뢰 사냥 모드에서 봇이 도달할 정답깃발 수
 
     init(opponentFinishSeconds: Int = Int.random(in: 18...34)) {
@@ -187,8 +195,15 @@ final class MockMatchService: MatchService {
         return mockInfo(difficulty: .intermediate, rule: .speed)
     }
 
+    /// 오프라인에는 실제 상대가 없으므로 같은 난이도·규칙으로 새 판을 연다(연출용 지연 포함).
+    func rematch() async throws -> MatchInfo {
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+        return mockInfo(difficulty: lastDifficulty, rule: rule)
+    }
+
     private func mockInfo(difficulty: Difficulty, rule: RaceRule) -> MatchInfo {
         self.rule = rule
+        self.lastDifficulty = difficulty
         // 지뢰 대결: 봇이 만점이면 이길 수 없으니 보드 완료 시 찾는 지뢰를 절반~85% 수준으로.
         self.mineGoal = max(1, Int(Double(difficulty.mineCount) * Double.random(in: 0.5...0.85)))
         return MatchInfo(
@@ -298,6 +313,10 @@ final class BotMatchService: MatchService {
     }
     func joinRoom(code: String) async throws -> MatchInfo {
         try await find(difficulty: .intermediate, rule: rule)
+    }
+    // 같은 봇과 한 판 더 — 직전 난이도로 새 보드를 연다.
+    func rematch() async throws -> MatchInfo {
+        try await find(difficulty: info?.difficulty ?? .intermediate, rule: rule)
     }
 
     func beginRace() {

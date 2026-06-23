@@ -87,7 +87,7 @@ struct TreasureMultiplayerView: View {
         VStack {
             HStack(spacing: 8) {
                 Text("💥").font(.system(size: 18))
-                Text("지뢰! 잠깐 멈춤…")
+                Text("지뢰! 잠깐 멈춤… (\(vm.game.minesHit)/\(TreasureModel.maxMineHits))")
                     .font(.system(size: 14, weight: .bold))
                     .foregroundColor(.white)
             }
@@ -111,7 +111,13 @@ struct TreasureMultiplayerView: View {
                 Text(searchingTitle)
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundColor(Theme.text)
-                if case .host = entry {
+                if vm.rematching {
+                    // 재대결 중엔 코드를 다시 띄우지 않는다 — 같은 상대와 바로 이어 붙는다.
+                    Text("같은 상대와 다시 시작할게요")
+                        .font(.system(size: 13))
+                        .foregroundColor(Theme.textSecondary)
+                        .multilineTextAlignment(.center)
+                } else if case .host = entry {
                     roomCodeBlock
                 } else {
                     Text("같은 보드에서 먼저 가운데 💎를 여는 사람이 승")
@@ -129,6 +135,7 @@ struct TreasureMultiplayerView: View {
     }
 
     private var searchingTitle: String {
+        if vm.rematching { return "상대를 기다리는 중…" }
         switch entry {
         case .host:  return "상대 입장을 기다리는 중…"
         case .join:  return "방에 입장 중…"
@@ -158,7 +165,7 @@ struct TreasureMultiplayerView: View {
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundColor(Theme.text)
                     }
-                    ShareLink(item: "보물찾기 대결에 들어와요! 방 코드: \(code)") {
+                    ShareLink(item: "보물찾기 대결에 들어와요! 방 코드: \(code)\n\(InviteLink.webURL(game: .treasure, code: code))") {
                         Label("공유", systemImage: "square.and.arrow.up")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundColor(Theme.text)
@@ -319,7 +326,12 @@ struct TreasureMultiplayerView: View {
 
     private func resultSubtitle(_ result: RaceResult) -> String {
         if vm.opponentLeft { return "상대가 나가서 승리했어요" }
-        return result == .win ? "보물을 먼저 찾았어요!" : "상대가 먼저 보물을 찾았어요"
+        if result == .win {
+            return vm.opponentFailedByMines ? "상대가 지뢰를 너무 많이 밟았어요" : "보물을 먼저 찾았어요!"
+        }
+        return vm.game.failedByMines
+            ? "지뢰를 \(TreasureModel.maxMineHits)번 밟아 패배했어요"
+            : "상대가 먼저 보물을 찾았어요"
     }
 
     private func timeLabel(_ sec: Int) -> String {
