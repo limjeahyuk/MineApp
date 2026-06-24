@@ -35,6 +35,8 @@ final class FirebaseMatchService: MatchService {
     private let myId = UUID().uuidString
     // 환경설정에서 정한 사용자 닉네임을 상대에게 보여준다(랜덤 이름이 아니라).
     private let myName = RankingStore.shared.nickname
+    // 내가 장착한 칭호 — 상대 화면의 내 닉네임 밑에 배지로 보인다. 미착용이면 "".
+    private let myTitle = RankingStore.shared.equippedTitleName
     private var matchRef: DocumentReference?
     private var opponentId: String?
     // 내가 방을 만든 쪽(호스트)인지. 재대결 때 호스트만 새 시드를 써서 양쪽이 같은 보드를 받게 한다.
@@ -223,7 +225,7 @@ final class FirebaseMatchService: MatchService {
         try await ref.updateData([
             "status": "active",
             "guestId": myId,
-            "players.\(myId)": ["name": myName, "progress": 0, "phase": "playing", "elapsed": 0, "score": 0]
+            "players.\(myId)": ["name": myName, "title": myTitle, "progress": 0, "phase": "playing", "elapsed": 0, "score": 0]
         ])
 
         matchRef = ref
@@ -232,9 +234,10 @@ final class FirebaseMatchService: MatchService {
         round = 0
         let players = doc.get("players") as? [String: Any]
         let hostName = (players?[hostId] as? [String: Any])?["name"] as? String ?? "상대"
+        let hostTitle = (players?[hostId] as? [String: Any])?["title"] as? String ?? ""
         return MatchInfo(seed: UInt64(bitPattern: seedNum.int64Value),
                          difficulty: difficulty, safeR: safeR, safeC: safeC,
-                         opponentName: hostName, rule: rule)
+                         opponentName: hostName, rule: rule, opponentTitle: hostTitle)
     }
 
     /// 새 매치를 만들고(status=waiting) 상대(guest)가 들어올 때까지 대기한다.
@@ -265,7 +268,7 @@ final class FirebaseMatchService: MatchService {
             "rule": rule.rawValue,
             "hostId": myId,
             "createdAt": FieldValue.serverTimestamp(),
-            "players": [myId: ["name": myName, "progress": 0, "phase": "playing", "elapsed": 0, "score": 0]]
+            "players": [myId: ["name": myName, "title": myTitle, "progress": 0, "phase": "playing", "elapsed": 0, "score": 0]]
         ]
         if let roomCode { data["roomCode"] = roomCode }
         try await ref.setData(data)
@@ -286,6 +289,7 @@ final class FirebaseMatchService: MatchService {
                 else { return }
                 let players = snap.get("players") as? [String: Any]
                 let name = (players?[gid] as? [String: Any])?["name"] as? String ?? "상대"
+                let title = (players?[gid] as? [String: Any])?["title"] as? String ?? ""
                 guard latch.claim() else { return }
                 self.listener?.remove(); self.listener = nil
                 self.matchRef = ref
@@ -294,7 +298,8 @@ final class FirebaseMatchService: MatchService {
                 self.round = 0
                 cont.resume(returning: MatchInfo(seed: UInt64(bitPattern: seed),
                                                  difficulty: difficulty, safeR: safeR, safeC: safeC,
-                                                 opponentName: name, rule: rule, isHost: true))
+                                                 opponentName: name, rule: rule, isHost: true,
+                                                 opponentTitle: title))
             }
             self.listener = reg
 
@@ -458,9 +463,11 @@ final class FirebaseMatchService: MatchService {
         let rule = RaceRule(rawValue: snap.get("rule") as? String ?? "speed") ?? .speed
         let players = snap.get("players") as? [String: Any]
         let oppName = (players?[oppId] as? [String: Any])?["name"] as? String ?? "상대"
+        let oppTitle = (players?[oppId] as? [String: Any])?["title"] as? String ?? ""
         return MatchInfo(seed: UInt64(bitPattern: seedNum.int64Value),
                          difficulty: difficulty, safeR: safeR, safeC: safeC,
-                         opponentName: oppName, rule: rule, isHost: isHost)
+                         opponentName: oppName, rule: rule, isHost: isHost,
+                         opponentTitle: oppTitle)
     }
 
     // MARK: - 레이스 동기화

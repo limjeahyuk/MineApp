@@ -23,6 +23,12 @@ enum RaceRule: String, CaseIterable {
 
     /// 한 보드를 실시간으로 공유하는 규칙인지(지뢰 대결·합동). 스피드는 같은 보드를 각자 푼다.
     var sharesBoard: Bool { self == .score || self == .coop }
+
+    /// 이 규칙에서 고를 수 있는 난이도.
+    /// 합동(협동)은 좁은 보드에선 함께 푸는 묘미가 적어 고급·최고급만 허용한다.
+    var allowedDifficulties: [Difficulty] {
+        self == .coop ? [.expert, .ultimate] : Difficulty.allCases
+    }
 }
 
 /// 매치 정보 — 서버(또는 목)가 양쪽 플레이어에게 동일하게 전달한다.
@@ -35,6 +41,13 @@ struct MatchInfo {
     let opponentName: String
     var rule: RaceRule = .speed
     var isHost = false      // 내가 방을 만든 쪽인지(보물찾기: 호스트=좌상단, 게스트=우하단 출발)
+    var opponentTitle: String = ""   // 상대가 장착한 칭호(닉네임 밑 배지). 없으면 "".
+
+    /// 봇/목 상대에게 붙일 임의 칭호(연출용). 일부는 미착용("")으로 둔다. 이름은 카탈로그(Title.all)에 있어 색이 복원된다.
+    static func randomBotTitle() -> String {
+        ["지뢰 입문자", "초급 졸업", "중급 사냥꾼", "스피드러너", "대전 새내기",
+         "연승가도", "황금손", "수집가", "", ""].randomElement()!
+    }
 }
 
 /// 레이서(나/상대)의 진행 상태
@@ -212,7 +225,8 @@ final class MockMatchService: MatchService {
             safeR: difficulty.rows / 2,
             safeC: difficulty.cols / 2,
             opponentName: Self.names.randomElement()!,
-            rule: rule
+            rule: rule,
+            opponentTitle: MatchInfo.randomBotTitle()
         )
     }
 
@@ -299,7 +313,8 @@ final class BotMatchService: MatchService {
             safeR: difficulty.rows / 2,
             safeC: difficulty.cols / 2,
             opponentName: Self.names.randomElement()!,
-            rule: self.rule
+            rule: self.rule,
+            opponentTitle: MatchInfo.randomBotTitle()
         )
         self.info = info
         // 스피드 모드: 난이도가 높을수록 봇이 늦게 완료해 사람이 이길 여유를 준다.
@@ -407,8 +422,10 @@ final class BotMatchService: MatchService {
             while !Task.isCancelled {
                 guard let self, let model = self.botModel, model.state == .playing else { return }
                 self.botActOnce(on: model)
+                // 후반으로 갈수록 봇이 느려지도록 진행도 기반 배율을 곱한다(초반 빠름·후반 완화).
+                let pace = Self.paceMultiplier(self.botProgress(of: model))
                 let jitter = Double.random(in: 0.8...1.4)
-                try? await Task.sleep(nanoseconds: UInt64(base * jitter * 1_000_000_000))
+                try? await Task.sleep(nanoseconds: UInt64(base * pace * jitter * 1_000_000_000))
             }
         }
     }
@@ -601,6 +618,25 @@ final class BotMatchService: MatchService {
         case .expert:       return 1.3
         case .ultimate:     return 1.1
         }
+    }
+
+    /// 진행도(0~1)에 따른 봇 속도 배율. 초반은 빠르게(≈1.0배), 후반으로 갈수록 느려진다(최대 ≈2.3배).
+    /// 사람은 후반에 판단이 어려워 자연히 느려지는데 봇만 일정하게 빠르면 "정직하게 빠른" 느낌이 들어
+    /// 너무 어렵게 느껴진다. 그래서 곡선(progress^1.6)을 줘 초반 속도감은 유지하되 후반을 크게 완화한다.
+    private static func paceMultiplier(_ progress: Double) -> Double {
+        let p = min(1, max(0, progress))
+        return 1.0 + 1.3 * pow(p, 1.6)
+    }
+
+    /// 봇이 연 안전 칸 비율(0~1) — 한 수 간격을 후반에 늘리는 데 쓴다.
+    private func botProgress(of model: GameModel) -> Double {
+        let total = model.rows * model.cols - model.difficulty.mineCount
+        guard total > 0 else { return 0 }
+        var opened = 0
+        for row in model.grid {
+            for cell in row where cell.isRevealed && !cell.isMine { opened += 1 }
+        }
+        return min(1, Double(opened) / Double(total))
     }
 
     /// 난이도별 '확정 지뢰를 바로 차지할' 확률. 낮을수록 숫자를 더 열고(차지를 덜 하고) 약해진다.

@@ -330,10 +330,10 @@ enum SelfTest {
         check(!tm.useMegaphone(), "확성기: 티켓 0개면 사용 불가(false)")
         check(pinged.count == pingsBefore, "확성기: 소진 후엔 핑이 더 안 나감")
 
-        // 새 판에서 현재 보유 인벤토리만큼 다시 충전된다
+        // 새 판에서 현재 보유 인벤토리에서 다시 충전된다(한 판 상한 2까지 — 보유가 더 많아도)
         minv = 3
         tm.startShared(seed: 0xBEEF, asHost: true)
-        check(tm.megaphoneTickets == 3, "확성기: 새 판 → 현재 보유 인벤토리(3개) 반영")
+        check(tm.megaphoneTickets == 2, "확성기: 새 판 티켓 = 한 판 상한(2), 보유(3개)가 더 많아도")
 
         // ── 시드 판: 판 코드 (왕복 / 재현성 / 거부) ──────────
         print("\n[시드 판] 판 코드")
@@ -397,9 +397,9 @@ enum SelfTest {
         check(vp.state == .playing, "시드 판: 첫 행동 → playing")
 
         // 최고급 난이도
-        print("\n[최고급] 40×18 초대형")
-        check(Difficulty.ultimate.rows == 40 && Difficulty.ultimate.cols == 18, "최고급 = 40×18")
-        check(Difficulty.ultimate.mineCount == 180, "최고급 지뢰 = 180")
+        print("\n[최고급] 40×20 초대형")
+        check(Difficulty.ultimate.rows == 40 && Difficulty.ultimate.cols == 20, "최고급 = 40×20")
+        check(Difficulty.ultimate.mineCount == 190, "최고급 지뢰 = 190")
         check(Difficulty.ultimate.prefersLandscape, "최고급은 세로 기본 + 가로 허용")
         check(GameModel.parse(code: "U-1Z")?.0 == .ultimate, "최고급 코드(U) 파싱")
 
@@ -487,6 +487,21 @@ enum SelfTest {
         cv0.reveal(0, 0)
         check(cv0.converterTickets == 0, "변환기: 보유 0 → 새 판 티켓 0")
         check(!cv0.useConverter(), "변환기: 보유 0이면 발동 불가(false)")
+
+        // ── 칭호 카탈로그 무결성(순수 데이터 — RankingStore/Firebase 미접근이라 init 시점에도 안전) ──
+        print("\n[칭호 카탈로그]")
+        let titleIDs = Title.all.map(\.id)
+        check(Set(titleIDs).count == titleIDs.count, "칭호 id 유일")
+        let titleNames = Title.all.map(\.name)
+        check(Set(titleNames).count == titleNames.count, "칭호 이름 유일(배지 색 복원 byName의 전제)")
+        check(Title.all.allSatisfy { Title.named(id: $0.id)?.id == $0.id }, "named(id:) 라운드트립")
+        check(Title.all.allSatisfy { Title.byName($0.name)?.id == $0.id }, "byName(name:) 라운드트립")
+        check(!Title.achievements.isEmpty, "업적형 칭호 존재")
+        check(Title.achievements.allSatisfy { $0.goal != nil }, "업적형 칭호는 모두 조건(goal) 보유")
+        check(Title.purchasables.allSatisfy { ($0.purchaseCost ?? 0) > 0 }, "구매형 칭호는 비용 > 0")
+        check(Title.all.filter { $0.hidden }.allSatisfy { $0.goal != nil }, "히든 칭호는 업적형(조건 보유)")
+        check(!Title.starterIDs.isEmpty, "스타터 칭호 존재")
+        print("  · 전체 \(Title.all.count) (업적 \(Title.achievements.count) · 구매 \(Title.purchasables.count) · 히든 \(Title.all.filter { $0.hidden }.count))")
 
         print("\n──────────────────────────────")
         print("결과: \(pass) PASS / \(fail) FAIL")

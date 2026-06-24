@@ -24,6 +24,8 @@ final class TreasureRaceViewModel: ObservableObject {
     @Published private(set) var failure: MatchError?   // 매칭 실패(코드 오류 등)
     @Published private(set) var rematching = false     // 같은 상대와 재대결 합의를 기다리는 중
     @Published private(set) var opponentName = "상대"
+    /// 상대가 장착한 칭호 — 닉네임 밑 배지. 없으면 "".
+    @Published private(set) var opponentTitle = ""
     @Published private(set) var opponentLeft = false   // 상대가 도중에 나감(부전승)
     @Published private(set) var opponentFailedByMines = false  // 상대가 지뢰를 너무 많이 밟아 자멸(나의 승)
 
@@ -84,6 +86,7 @@ final class TreasureRaceViewModel: ObservableObject {
             do {
                 let info = try await self.matchInfo(for: entry)
                 self.opponentName = info.opponentName
+                self.opponentTitle = info.opponentTitle
                 // 같은 시드 + 반대 꼭짓점(호스트=좌상단, 게스트=우하단)으로 공유 보드 시작
                 self.game.startShared(seed: info.seed, asHost: info.isHost)
                 self.flow = .racing
@@ -124,6 +127,7 @@ final class TreasureRaceViewModel: ObservableObject {
             do {
                 let info = try await self.service.rematch()
                 self.opponentName = info.opponentName
+                self.opponentTitle = info.opponentTitle
                 self.rematching = false
                 self.game.startShared(seed: info.seed, asHost: info.isHost)
                 self.flow = .racing

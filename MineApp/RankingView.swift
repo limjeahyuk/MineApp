@@ -11,6 +11,10 @@ struct RankingView: View {
     /// "너에게 닿기를"(협동) 온라인 전체 등수 — 로딩 중·오프라인이면 nil.
     @State private var touchRank: Int? = nil
 
+    /// 상단 세그먼트 — 솔로 기록(난이도별) / 대전·협동 전적.
+    enum RankTab { case solo, versus }
+    @State private var tab: RankTab = .solo
+
     private let appBackground = Theme.bg
     private let gold = Color(red: 0.95, green: 0.78, blue: 0.30)
     private let coopAccent = Color(red: 0.40, green: 0.70, blue: 0.55)
@@ -21,27 +25,12 @@ struct RankingView: View {
             appBackground.ignoresSafeArea()
             VStack(spacing: 16) {
                 header
-                difficultyPicker
-                raceStatsCard                 // 전역 전적 — 난이도와 무관하므로 상단 고정
-                    .padding(.horizontal, 18)
-                coopBestCard                  // 협동("너에게 닿기를") 최고 기록 — 난이도 없음, 상단 고정
-                    .padding(.horizontal, 18)
-                // 난이도별 기록 — 좌우로 슬라이드해서 넘긴다(난이도 선택과 동기화).
-                TabView(selection: $difficulty) {
-                    ForEach(Difficulty.allCases) { d in
-                        ScrollView(showsIndicators: false) {
-                            VStack(spacing: 16) {
-                                myRecordCard(d)
-                                onlineSection(d)
-                            }
-                            .padding(.horizontal, 18)
-                            .padding(.top, 4)
-                            .padding(.bottom, 24)
-                        }
-                        .tag(d)
-                    }
+                segmentControl
+                if tab == .solo {
+                    soloContent
+                } else {
+                    versusContent
                 }
-                .tabViewStyle(.page(indexDisplayMode: .never))
             }
             .padding(.top, 14)
         }
@@ -49,6 +38,85 @@ struct RankingView: View {
             await preloadAll()
             touchRank = await store.touchOnlineRank()
         }
+    }
+
+    // MARK: 세그먼트 — 솔로 랭킹 / 대전·협동
+
+    private var segmentControl: some View {
+        HStack(spacing: 6) {
+            segmentButton(.solo, "솔로 랭킹")
+            segmentButton(.versus, "대전·협동")
+        }
+        .padding(5)
+        .background(RoundedRectangle(cornerRadius: 13).fill(Theme.fill))
+        .padding(.horizontal, 16)
+    }
+
+    private func segmentButton(_ t: RankTab, _ label: String) -> some View {
+        let selected = tab == t
+        return Button {
+            Haptics.tap()
+            withAnimation(.easeInOut(duration: 0.2)) { tab = t }
+        } label: {
+            Text(label)
+                .font(.system(size: 14, weight: .bold))
+                .foregroundColor(selected ? .black : Theme.textSecondary)
+                .frame(maxWidth: .infinity)
+                .frame(height: 38)
+                .background(RoundedRectangle(cornerRadius: 9).fill(selected ? gold : Color.clear))
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: 솔로 랭킹 — 난이도별 내 기록 + 전체 랭킹
+
+    private var soloContent: some View {
+        VStack(spacing: 16) {
+            difficultyPicker
+            // 난이도별 기록 — 좌우로 슬라이드해서 넘긴다(난이도 선택과 동기화).
+            TabView(selection: $difficulty) {
+                ForEach(Difficulty.allCases) { d in
+                    ScrollView(showsIndicators: false) {
+                        VStack(spacing: 16) {
+                            myRecordCard(d)
+                            onlineSection(d)
+                        }
+                        .padding(.horizontal, 18)
+                        .padding(.top, 4)
+                        .padding(.bottom, 24)
+                    }
+                    .tag(d)
+                }
+            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+        }
+    }
+
+    // MARK: 대전·협동 — 승패 전적 + 협동 최고 기록
+
+    private var versusContent: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: 16) {
+                raceStatsCard                 // 대전(레이스·지뢰 대결) 누적 승패 — 난이도 무관
+                coopBestCard                  // 협동("너에게 닿기를") 최고 기록 + 전체 등수
+                coopHint
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 4)
+            .padding(.bottom, 24)
+        }
+    }
+
+    /// 대전·협동 전적이 어디서 쌓이는지 한 줄 안내.
+    private var coopHint: some View {
+        Text("대전은 레이스·지뢰 대결의 승패가, 협동은 ‘너에게 닿기를’을 함께 클리어한 기록이 쌓여요.")
+            .font(.system(size: 12, weight: .medium))
+            .foregroundColor(Theme.textTertiary)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 8)
+            .padding(.top, 4)
     }
 
     // MARK: 헤더
@@ -281,10 +349,13 @@ struct RankingView: View {
                 .font(.system(size: 15, weight: .heavy, design: .rounded))
                 .foregroundColor(rank <= 3 ? gold : Theme.textSecondary)
                 .frame(width: 34, alignment: .center)
-            Text(entry.name)
-                .font(.system(size: 15, weight: mine ? .bold : .medium))
-                .foregroundColor(mine ? gold : Theme.text)
-                .lineLimit(1)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.name)
+                    .font(.system(size: 15, weight: mine ? .bold : .medium))
+                    .foregroundColor(mine ? gold : Theme.text)
+                    .lineLimit(1)
+                TitleBadgeView(name: entry.title, size: 9)   // 이름 밑 칭호 배지(없으면 안 그림)
+            }
             if mine {
                 Text("나")
                     .font(.system(size: 10, weight: .bold))

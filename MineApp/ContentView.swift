@@ -76,6 +76,10 @@ struct ContentView: View {
                     edgeDrawer.padding(.bottom, isCompactLayout ? 40 : 96)
                 }
             }
+            // 변환기 발동 카운트다운 배너 — 보드 위에 잠깐 떴다 사라진다(입력은 통과).
+            .overlay {
+                ConverterCountdownBanner(active: converterActive)
+            }
             .overlay {
                 if showLossPopup { lossPopup }
                 if showWinPopup { winPopup }
@@ -436,6 +440,7 @@ struct ContentView: View {
         Haptics.tap()
         guard !converterActive, game.useConverter() else { return }
         probing = false   // 자동깃발 발동 대기와 겹치지 않게 끈다
+        drawerOpen = false   // 발동하면 서랍을 닫고 카운트다운 배너로 안내한다
         Haptics.notify(.success)
         converterActive = true
         DispatchQueue.main.asyncAfter(deadline: .now() + GameModel.converterDuration) {
@@ -499,8 +504,7 @@ struct ContentView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("변환기")
                         .font(.system(size: dense ? 11 : 13, weight: .bold))
-                    Text(converterActive ? "변환 중! 지뢰에 깃발을"
-                                         : (game.converterTickets > 0 ? "남은 \(game.converterTickets)개" : "상점에서 충전"))
+                    Text(game.converterTickets > 0 ? "남은 \(game.converterTickets)개" : "상점에서 충전")
                         .font(.system(size: dense ? 9 : 11, weight: .medium))
                         .opacity(0.85)
                 }

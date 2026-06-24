@@ -52,6 +52,9 @@ struct TouchMultiplayerView: View {
                              converterActive: converterActive)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             }
+
+            // 변환기 발동 카운트다운 배너 — 보드 위에 잠깐(입력은 통과).
+            ConverterCountdownBanner(active: converterActive)
             if vm.flow == .finished, let result = vm.result {
                 resultOverlay(result).transition(.opacity)
             }
@@ -233,6 +236,7 @@ struct TouchMultiplayerView: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundColor(Theme.textSecondary)
                     .lineLimit(1)
+                TitleBadgeView(name: vm.opponentTitle, size: 8)   // 파트너 칭호 배지
                 Spacer()
                 if vm.game.minesHit > 0 {
                     Text("💣 \(vm.game.minesHit)")

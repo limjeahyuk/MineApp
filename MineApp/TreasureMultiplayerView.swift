@@ -4,7 +4,7 @@ import UIKit
 // MARK: - 멀티 레이스 화면
 
 /// 보물찾기 온라인 레이스: 상대 검색 → 같은 보드 레이스 → 결과.
-/// 진입(랜덤·방 만들기·코드 참가)은 홈의 멀티 메뉴(`MultiMenuSheet`)에서 고르고,
+/// 진입(랜덤·방 만들기·코드 참가)은 홈의 멀티 페이지(`MultiplayerMenuView`)에서 고르고,
 /// `GameLaunch.treasureOnline`으로 이 화면에 바로 들어온다.
 struct TreasureMultiplayerView: View {
     @StateObject private var vm: TreasureRaceViewModel
@@ -51,6 +51,9 @@ struct TreasureMultiplayerView: View {
                              converterActive: converterActive)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             }
+
+            // 변환기 발동 카운트다운 배너 — 보드 위에 잠깐(입력은 통과).
+            ConverterCountdownBanner(active: converterActive)
             if vm.flow == .finished, let result = vm.result {
                 resultOverlay(result).transition(.opacity)
             }
@@ -228,19 +231,24 @@ struct TreasureMultiplayerView: View {
                 Spacer()
                 flagToggle
             }
-            progressRow(label: "나", value: vm.game.progress, color: meColor)
-            progressRow(label: vm.opponentName, value: vm.game.opponentProgress, color: oppColor)
+            progressRow(label: "나", title: RankingStore.shared.equippedTitleName,
+                        value: vm.game.progress, color: meColor)
+            progressRow(label: vm.opponentName, title: vm.opponentTitle,
+                        value: vm.game.opponentProgress, color: oppColor)
         }
     }
 
-    private func progressRow(label: String, value: Double, color: Color) -> some View {
+    private func progressRow(label: String, title: String = "", value: Double, color: Color) -> some View {
         let clamped = max(0, min(1, value))
         return HStack(spacing: 8) {
-            Text(label)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundColor(Theme.textSecondary)
-                .lineLimit(1)
-                .frame(width: 64, alignment: .leading)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(Theme.textSecondary)
+                    .lineLimit(1)
+                TitleBadgeView(name: title, size: 8)   // 이름 밑 칭호 배지(없으면 안 그림)
+            }
+            .frame(width: 74, alignment: .leading)
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
                     Capsule().fill(Theme.fill)

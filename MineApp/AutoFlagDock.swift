@@ -27,6 +27,8 @@ struct AutoFlagDock: View {
     @State private var drawerOpen = false
     @State private var drawerOffsetY: CGFloat = 0       // 손잡이 세로 위치(드래그로 이동, 0=가운데)
     @GestureState private var drawerDrag: CGFloat = 0   // 드래그 중 실시간 이동량
+    /// 같은 도크에 쌓인 칩들(자동깃발·확성기·변환기)을 가장 넓은 칩 너비로 통일 — 왼쪽 가장자리가 어긋나지 않게.
+    @State private var chipWidth: CGFloat? = nil
 
     private let itemAccent = Color(red: 0.58, green: 0.42, blue: 0.96)   // 자동깃발 보라
     private let megaphoneAccent = Color(red: 0.95, green: 0.78, blue: 0.30)   // 확성기 골드
@@ -39,10 +41,16 @@ struct AutoFlagDock: View {
     private var anyItemReady: Bool { isPlaying && (tickets > 0 || (megaphoneTickets ?? 0) > 0 || (converterTickets ?? 0) > 0) }
 
     var body: some View {
-        if usesEdgeDrawer {
-            edgeDrawer.padding(.bottom, drawerBottomPadding)
-        } else {
-            bottomFloatingItem
+        Group {
+            if usesEdgeDrawer {
+                edgeDrawer.padding(.bottom, drawerBottomPadding)
+            } else {
+                bottomFloatingItem
+            }
+        }
+        // 칩들의 자연 너비 중 최댓값을 모아 chipWidth로 — 모든 칩이 같은 너비가 되도록 되먹임.
+        .onPreferenceChange(ItemChipWidthKey.self) { w in
+            if w > 0 { chipWidth = w }
         }
     }
 
@@ -72,6 +80,7 @@ struct AutoFlagDock: View {
                         .opacity(0.85)
                 }
             }
+            .modifier(EqualChipWidth(width: chipWidth))
             .foregroundColor(probing ? .white : (disabled ? Theme.textTertiary : Theme.text))
             .padding(.horizontal, dense ? 12 : 16)
             .padding(.vertical, dense ? 8 : 11)
@@ -112,6 +121,7 @@ struct AutoFlagDock: View {
                         .opacity(0.85)
                 }
             }
+            .modifier(EqualChipWidth(width: chipWidth))
             .foregroundColor(megaphoneDisabled ? Theme.textTertiary : Theme.text)
             .padding(.horizontal, dense ? 12 : 16)
             .padding(.vertical, dense ? 8 : 11)
@@ -136,6 +146,7 @@ struct AutoFlagDock: View {
             Haptics.tap()
             guard count > 0, isPlaying, !converterActive else { return }
             onConverter?()
+            drawerOpen = false   // 발동하면 서랍을 닫고 카운트다운 배너로 안내한다
         } label: {
             HStack(spacing: dense ? 6 : 8) {
                 Image(systemName: "wand.and.stars")
@@ -143,12 +154,12 @@ struct AutoFlagDock: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("변환기")
                         .font(.system(size: dense ? 11 : 13, weight: .bold))
-                    Text(converterActive ? "변환 중! 지뢰에 깃발을"
-                                         : (count > 0 ? "남은 \(count)개" : "상점에서 충전"))
+                    Text(count > 0 ? "남은 \(count)개" : "상점에서 충전")
                         .font(.system(size: dense ? 9 : 11, weight: .medium))
                         .opacity(0.85)
                 }
             }
+            .modifier(EqualChipWidth(width: chipWidth))
             .foregroundColor(converterActive ? .white : (converterDisabled ? Theme.textTertiary : Theme.text))
             .padding(.horizontal, dense ? 12 : 16)
             .padding(.vertical, dense ? 8 : 11)
@@ -243,5 +254,28 @@ struct AutoFlagDock: View {
     private var drawerHandleIcon: String {
         if probing { return "xmark" }                       // 발동 중 → 취소
         return drawerOpen ? "chevron.right" : "chevron.left"
+    }
+}
+
+/// 같은 도크에 쌓인 칩들의 자연 너비 중 최댓값을 위로 전달한다.
+private struct ItemChipWidthKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+/// 칩의 자연 너비를 측정해 올려보내고(`width` 적용 전 크기라 되먹임 루프 없음),
+/// 전달받은 공통 너비로 칩을 늘려 모든 칩의 좌우 가장자리를 맞춘다. 콘텐츠는 왼쪽 정렬.
+private struct EqualChipWidth: ViewModifier {
+    let width: CGFloat?
+    func body(content: Content) -> some View {
+        content
+            .background(
+                GeometryReader { geo in
+                    Color.clear.preference(key: ItemChipWidthKey.self, value: geo.size.width)
+                }
+            )
+            .frame(width: width, alignment: .leading)
     }
 }

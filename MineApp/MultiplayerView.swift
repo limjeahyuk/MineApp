@@ -71,6 +71,9 @@ struct MultiplayerView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             }
 
+            // 변환기 발동 카운트다운 배너 — 보드 위에 잠깐(입력은 통과).
+            ConverterCountdownBanner(active: converterActive)
+
             if vm.flow == .finished, let result = vm.result {
                 resultOverlay(result)
                     .transition(.opacity)
@@ -257,8 +260,10 @@ struct MultiplayerView: View {
                 progressRow(label: "함께", value: vm.myBarProgress, score: 0, color: coopColor)
                 partnerRow
             } else {
-                progressRow(label: "나", value: vm.myBarProgress, score: vm.myScore, color: meColor)
-                progressRow(label: vm.match?.opponentName ?? "상대", value: vm.opponentBarProgress,
+                progressRow(label: "나", title: RankingStore.shared.equippedTitleName,
+                            value: vm.myBarProgress, score: vm.myScore, color: meColor)
+                progressRow(label: vm.match?.opponentName ?? "상대", title: vm.match?.opponentTitle ?? "",
+                            value: vm.opponentBarProgress,
                             score: vm.opponentScore, color: oppColor)
             }
         }
@@ -273,6 +278,7 @@ struct MultiplayerView: View {
             Text("\(vm.match?.opponentName ?? "파트너")와 함께 푸는 중")
                 .font(.system(size: 12, weight: .medium))
                 .foregroundColor(Theme.textSecondary)
+            TitleBadgeView(name: vm.match?.opponentTitle ?? "", size: 8)
             Spacer()
         }
     }
@@ -280,14 +286,17 @@ struct MultiplayerView: View {
     /// 지뢰 사냥 모드 여부 (점수 표시 분기)
     private var isScoreMode: Bool { vm.match?.rule == .score }
 
-    private func progressRow(label: String, value: Double, score: Int, color: Color) -> some View {
+    private func progressRow(label: String, title: String = "", value: Double, score: Int, color: Color) -> some View {
         let clamped = max(0, min(1, value))
         return HStack(spacing: 8) {
-            Text(label)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundColor(Theme.textSecondary)
-                .lineLimit(1)
-                .frame(width: 70, alignment: .leading)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(Theme.textSecondary)
+                    .lineLimit(1)
+                TitleBadgeView(name: title, size: 8)   // 이름 밑 칭호 배지(없으면 안 그림)
+            }
+            .frame(width: 80, alignment: .leading)
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
                     Capsule().fill(Theme.fill)

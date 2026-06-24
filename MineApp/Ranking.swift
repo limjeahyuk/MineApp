@@ -16,6 +16,12 @@ struct ScoreEntry: Identifiable, Codable, Equatable {
     var timeSec: Int
     var date: Date = Date()
     var deviceId: String = ""    // 내 기록 식별용(온라인 목록에서 "나" 표시)
+    /// 기록 당시 장착 칭호(랭킹 행에 배지로 표시). 온라인 제출/표시 전용 —
+    /// 로컬 기록 영속화(Codable)에는 넣지 않는다(기존 저장본 디코드 호환 + 개인 history엔 불필요).
+    var title: String = ""
+
+    // title을 제외해 과거 저장본(키 없음)도 그대로 디코드된다(누락 시 기본값 "").
+    enum CodingKeys: String, CodingKey { case id, name, difficulty, timeSec, date, deviceId }
 
     var diff: Difficulty? { Difficulty(rawValue: difficulty) }
 }
@@ -65,6 +71,29 @@ final class RankingStore: ObservableObject {
     /// 구매한 색상 테마(스킨) id 집합. 기본 테마(classic)는 항상 포함된다.
     /// 코인으로 구매하는 영구 자산이라 아이템과 같은 방식으로 UserDefaults + (연동 시) 클라우드 백업한다.
     @Published private(set) var ownedThemeIDs: Set<String> = ["classic"]
+
+    /// 보유(업적 해금·코인 구매)한 칭호 id 집합. 스타터 칭호는 항상 포함된다.
+    /// 색상 테마와 같은 영구 자산이라 UserDefaults + (연동 시) 클라우드 백업한다.
+    @Published private(set) var unlockedTitleIDs: Set<String> = Title.starterIDs
+    /// 지금 장착한 칭호 id(닉네임 밑에 표시). nil = 미착용. 멀티/랭킹으로도 전송된다.
+    @Published private(set) var equippedTitleID: String? = nil
+
+    // 업적 평가용 누적 카운터(영구). UserDefaults + (연동 시) 클라우드 백업한다.
+    /// 황금지뢰 누적 발견 수.
+    @Published private(set) var goldenMinesFound: Int = 0
+    /// 뽑기 누적 횟수(단일 1, x3은 3씩).
+    @Published private(set) var gachaDraws: Int = 0
+    /// x3 뽑기 잭팟 누적 횟수.
+    @Published private(set) var gachaJackpots: Int = 0
+    /// 대전 최고 연승.
+    @Published private(set) var bestWinStreak: Int = 0
+    /// 협동("너에게 닿기를") 누적 성공 횟수.
+    @Published private(set) var touchClears: Int = 0
+    /// 현재 진행 중인 연승(파생값) — bestWinStreak 계산용. 저장하지만 클라우드 백업은 안 한다.
+    private var currentWinStreak: Int = 0
+
+    /// 갓 해금한 칭호(축하 배너용). RootView가 관찰해 잠깐 띄우고 nil로 되돌린다.
+    @Published var pendingUnlockToast: Title? = nil
 
     /// 보상형 광고 하루 최대 시청(=보상) 횟수.
     static let dailyAdLimit = 5
@@ -119,6 +148,14 @@ final class RankingStore: ObservableObject {
         static let starterMegaphonesGranted = "shop.starterMegaphonesGranted"   // 시작 확성기 1회 지급 여부
         static let ownedConverters  = "shop.ownedConverters"   // 보유 변환기 수(시작 지급 없음)
         static let ownedThemes      = "shop.ownedThemes"       // 구매한 색상 테마 id 목록
+        static let unlockedTitles   = "titles.unlocked"       // 보유 칭호 id 목록
+        static let equippedTitle    = "titles.equipped"       // 장착 칭호 id("" = 미착용)
+        static let goldenMinesFound = "stats.goldenMinesFound"
+        static let gachaDraws       = "stats.gachaDraws"
+        static let gachaJackpots    = "stats.gachaJackpots"
+        static let bestWinStreak    = "stats.bestWinStreak"
+        static let currentWinStreak = "stats.currentWinStreak"
+        static let touchClears      = "stats.touchClears"
     }
 
     private init() {
@@ -168,9 +205,22 @@ final class RankingStore: ObservableObject {
         ownedConverters = defaults.integer(forKey: Keys.ownedConverters)   // 변환기: 시작 지급 없이 뽑기로만 획득
         // 색상 테마: 저장된 구매 목록 + 기본(classic)은 항상 포함.
         ownedThemeIDs = Set(defaults.stringArray(forKey: Keys.ownedThemes) ?? []).union(["classic"])
+        // 칭호: 저장된 보유 목록 + 스타터는 항상 포함. 장착은 ""이면 미착용.
+        unlockedTitleIDs = Set(defaults.stringArray(forKey: Keys.unlockedTitles) ?? []).union(Title.starterIDs)
+        let savedEquipped = defaults.string(forKey: Keys.equippedTitle) ?? ""
+        equippedTitleID = savedEquipped.isEmpty ? nil : savedEquipped
+        // 업적 카운터
+        goldenMinesFound = defaults.integer(forKey: Keys.goldenMinesFound)
+        gachaDraws       = defaults.integer(forKey: Keys.gachaDraws)
+        gachaJackpots    = defaults.integer(forKey: Keys.gachaJackpots)
+        bestWinStreak    = defaults.integer(forKey: Keys.bestWinStreak)
+        currentWinStreak = defaults.integer(forKey: Keys.currentWinStreak)
+        touchClears      = defaults.integer(forKey: Keys.touchClears)
         adsWatchedToday = defaults.integer(forKey: Keys.adsWatchedToday)
         adRewardDay     = defaults.string(forKey: Keys.adRewardDay) ?? ""
         rollOverAdDayIfNeeded()   // 마지막 시청 이후 날짜가 지났으면 오늘 횟수를 리셋
+        // 기존 통계로 이미 충족된 업적을 조용히 해금(배너 없이) — 신규 도입/기존 유저 마이그레이션.
+        refreshAchievements(announce: false)
     }
 
     // MARK: - 대전 전적
@@ -185,13 +235,25 @@ final class RankingStore: ObservableObject {
         return Int((Double(raceWins) / Double(decided) * 100).rounded())
     }
 
-    /// 대전 한 판 결과 기록 (승/패/무).
+    /// 대전 한 판 결과 기록 (승/패/무). 승리는 연승을 올리고 최고 연승을 갱신한다(패배는 연승 리셋).
     func recordRace(_ result: RaceResult) {
         switch result {
-        case .win:  raceWins += 1;   defaults.set(raceWins, forKey: Keys.wins)
-        case .lose: raceLosses += 1; defaults.set(raceLosses, forKey: Keys.losses)
-        case .draw: raceDraws += 1;  defaults.set(raceDraws, forKey: Keys.draws)
+        case .win:
+            raceWins += 1; defaults.set(raceWins, forKey: Keys.wins)
+            currentWinStreak += 1
+            if currentWinStreak > bestWinStreak {
+                bestWinStreak = currentWinStreak
+                defaults.set(bestWinStreak, forKey: Keys.bestWinStreak)
+            }
+            defaults.set(currentWinStreak, forKey: Keys.currentWinStreak)
+        case .lose:
+            raceLosses += 1; defaults.set(raceLosses, forKey: Keys.losses)
+            currentWinStreak = 0; defaults.set(0, forKey: Keys.currentWinStreak)
+        case .draw:
+            raceDraws += 1; defaults.set(raceDraws, forKey: Keys.draws)
+            // 무승부는 연승을 끊지 않는다(보수적).
         }
+        refreshAchievements()
         backupIfLinked()
     }
 
@@ -253,8 +315,13 @@ final class RankingStore: ObservableObject {
         return reward
     }
 
-    /// 황금지뢰 1개 발견 보상 지급.
-    func awardGoldenMine() { addCoins(Self.goldenMineReward) }
+    /// 황금지뢰 1개 발견 보상 지급(+ 누적 카운터·업적 갱신).
+    func awardGoldenMine() {
+        addCoins(Self.goldenMineReward)
+        goldenMinesFound += 1
+        defaults.set(goldenMinesFound, forKey: Keys.goldenMinesFound)
+        refreshAchievements()
+    }
 
     // MARK: - 아이템 뽑기
 
@@ -270,6 +337,9 @@ final class RankingStore: ObservableObject {
         guard spendCoins(Self.drawCost) else { return nil }
         let item = GachaItem.weightedRandom()
         grant(item)
+        gachaDraws += 1
+        defaults.set(gachaDraws, forKey: Keys.gachaDraws)
+        refreshAchievements()
         backupIfLinked()
         return item
     }
@@ -284,9 +354,14 @@ final class RankingStore: ObservableObject {
         let jackpot = reels.allSatisfy { $0 == reels[0] }
         if jackpot {
             for item in GachaItem.allCases { grant(item, count: 3) }   // 히든: 모든 아이템 3개씩
+            gachaJackpots += 1
+            defaults.set(gachaJackpots, forKey: Keys.gachaJackpots)
         } else {
             for item in reels { grant(item) }
         }
+        gachaDraws += 3
+        defaults.set(gachaDraws, forKey: Keys.gachaDraws)
+        refreshAchievements()
         backupIfLinked()
         return TripleDrawResult(reels: reels, jackpot: jackpot)
     }
@@ -358,6 +433,119 @@ final class RankingStore: ObservableObject {
         defaults.set(Array(ownedThemeIDs), forKey: Keys.ownedThemes)
     }
 
+    // MARK: - 칭호 / 업적
+
+    /// 해당 칭호를 보유(해금/구매)했는지.
+    func owns(titleID id: String) -> Bool { unlockedTitleIDs.contains(id) }
+
+    /// 지금 장착한 칭호(보유 중일 때만). 미착용/미보유면 nil.
+    func equippedTitle() -> Title? {
+        guard let id = equippedTitleID, unlockedTitleIDs.contains(id) else { return nil }
+        return Title.named(id: id)
+    }
+
+    /// 멀티/랭킹으로 전송할 장착 칭호 이름. 미착용이면 "".
+    var equippedTitleName: String { equippedTitle()?.name ?? "" }
+
+    /// 칭호를 장착한다(nil이면 해제). 보유하지 않은 칭호는 무시한다.
+    func equip(_ id: String?) {
+        if let id {
+            guard unlockedTitleIDs.contains(id) else { return }
+            equippedTitleID = id
+        } else {
+            equippedTitleID = nil
+        }
+        defaults.set(equippedTitleID ?? "", forKey: Keys.equippedTitle)
+        backupIfLinked()
+    }
+
+    /// 구매형 칭호를 코인으로 산다(테마 구매와 동일 패턴). 사면 곧바로 장착한다.
+    /// 이미 보유했거나 구매형이 아니거나 잔액이 부족하면 false(코인 차감 없음).
+    @discardableResult
+    func purchaseTitle(_ id: String) -> Bool {
+        guard let title = Title.named(id: id), let cost = title.purchaseCost else { return false }
+        guard !unlockedTitleIDs.contains(id) else { return false }
+        guard spendCoins(cost) else { return false }   // 잔액 부족 → 구매 취소
+        unlockedTitleIDs.insert(id)
+        persistTitles()
+        equip(id)                                       // 저장 + 백업은 equip가 처리
+        return true
+    }
+
+    /// 보유 칭호 목록을 UserDefaults에 저장한다(클라우드 백업은 호출부에서 처리).
+    private func persistTitles() {
+        defaults.set(Array(unlockedTitleIDs), forKey: Keys.unlockedTitles)
+    }
+
+    /// 업적 조건의 진행도 — (현재값, 목표값, 달성여부).
+    /// "시간 이하"형은 현재값을 0/목표로만 두고 done으로 판단한다(진행 바는 0 또는 가득). 표시 문구는 `goalDisplay`.
+    func goalProgress(_ goal: Goal) -> (current: Int, target: Int, done: Bool) {
+        switch goal {
+        case .clears(let d, let n):
+            let c = countLocal(d);                                   return (min(c, n), n, c >= n)
+        case .totalClears(let n):
+            let c = Difficulty.allCases.reduce(0) { $0 + countLocal($1) }; return (min(c, n), n, c >= n)
+        case .bestUnder(let d, let sec):
+            let done = (bestLocal(d).map { $0 <= sec }) ?? false;    return (done ? sec : 0, sec, done)
+        case .raceWins(let n):                                       return (min(raceWins, n), n, raceWins >= n)
+        case .winStreak(let n):                                      return (min(bestWinStreak, n), n, bestWinStreak >= n)
+        case .touchClears(let n):                                    return (min(touchClears, n), n, touchClears >= n)
+        case .touchUnder(let sec):
+            let done = (touchBest.map { $0 <= sec }) ?? false;       return (done ? sec : 0, sec, done)
+        case .goldenMines(let n):                                    return (min(goldenMinesFound, n), n, goldenMinesFound >= n)
+        case .draws(let n):                                          return (min(gachaDraws, n), n, gachaDraws >= n)
+        case .jackpot(let n):                                        return (min(gachaJackpots, n), n, gachaJackpots >= n)
+        case .themesOwned(let n):                                    return (min(ownedThemeIDs.count, n), n, ownedThemeIDs.count >= n)
+        case .coinsAtLeast(let n):                                   return (min(coins, n), n, coins >= n)
+        }
+    }
+
+    /// 업적 진행도 표시 문구(업적탭용). 카운트형은 "3 / 10", 시간형은 최고기록/목표.
+    func goalDisplay(_ goal: Goal) -> String {
+        switch goal {
+        case .bestUnder(let d, let sec):
+            if let best = bestLocal(d) { return "최고 \(best)초 · 목표 \(sec)초 이내" }
+            return "기록 없음 · 목표 \(sec)초 이내"
+        case .touchUnder(let sec):
+            if let best = touchBest { return "최고 \(best)초 · 목표 \(sec)초 이내" }
+            return "기록 없음 · 목표 \(sec)초 이내"
+        default:
+            let p = goalProgress(goal); return "\(p.current) / \(p.target)"
+        }
+    }
+
+    /// 칭호 카드의 표시 상태(착용/보유/구매가능/잠김).
+    func titleState(_ title: Title) -> TitleState {
+        if equippedTitleID == title.id && unlockedTitleIDs.contains(title.id) { return .equipped }
+        if unlockedTitleIDs.contains(title.id) { return .owned }
+        if let cost = title.purchaseCost { return .purchasable(cost: cost, affordable: coins >= cost) }
+        return .locked
+    }
+
+    /// 업적형 칭호를 전부 재평가해 새로 충족된 것을 해금한다. 새로 해금한 칭호 목록을 돌려준다.
+    /// - announce: true면 가장 높은 희귀도 1개를 `pendingUnlockToast`에 실어 축하 배너를 띄운다(init/머지는 false).
+    /// 통계가 바뀌는 모든 지점(클리어·대전·협동·황금지뢰·뽑기)에서 호출한다.
+    @discardableResult
+    func refreshAchievements(announce: Bool = true) -> [Title] {
+        var newly: [Title] = []
+        for title in Title.achievements where !unlockedTitleIDs.contains(title.id) {
+            if let g = title.goal, goalProgress(g).done {
+                unlockedTitleIDs.insert(title.id)
+                newly.append(title)
+            }
+        }
+        guard !newly.isEmpty else { return [] }
+        persistTitles()
+        // 미착용 상태면 갓 얻은 칭호를 자동 장착(첫 보람).
+        if equippedTitleID == nil, let first = newly.first {
+            equippedTitleID = first.id
+            defaults.set(first.id, forKey: Keys.equippedTitle)
+        }
+        if announce { pendingUnlockToast = newly.max { $0.rarity < $1.rarity } }
+        backupIfLinked()
+        return newly
+    }
+
     /// 날짜("yyyy-MM-dd")가 바뀌었으면 오늘 시청 횟수를 0으로 리셋한다.
     private func rollOverAdDayIfNeeded() {
         let today = Self.todayKey()
@@ -404,12 +592,13 @@ final class RankingStore: ObservableObject {
         let prevBest = bestLocal(difficulty)
         let isBest = prevBest == nil || timeSec < prevBest!
         let entry = ScoreEntry(name: nickname, difficulty: difficulty.rawValue,
-                               timeSec: timeSec, deviceId: deviceId)
+                               timeSec: timeSec, deviceId: deviceId, title: equippedTitleName)
         localRecords.append(entry)
         trim()
         persist()
         backupIfLinked()
         if isBest { online.submitBest(entry) }   // 신기록만 온라인 반영(쓰기 절약 + 1인 1행 유지)
+        refreshAchievements()
         return isBest
     }
 
@@ -418,12 +607,15 @@ final class RankingStore: ObservableObject {
     @discardableResult
     func recordTouch(timeSec: Int) -> Bool {
         guard timeSec > 0 else { return false }
+        touchClears += 1                                  // 성공할 때마다(신기록 여부와 무관) 누적
+        defaults.set(touchClears, forKey: Keys.touchClears)
         let isBest = touchBest == nil || timeSec < touchBest!
         if isBest {
             touchBest = timeSec
             defaults.set(timeSec, forKey: Keys.touchBest)
-            online.submitTouchBest(name: nickname, timeSec: timeSec, deviceId: deviceId)
+            online.submitTouchBest(name: nickname, timeSec: timeSec, deviceId: deviceId, title: equippedTitleName)
         }
+        refreshAchievements()
         backupIfLinked()
         return isBest
     }
@@ -484,6 +676,13 @@ final class RankingStore: ObservableObject {
             ownedConverters: ownedConverters,
             ownedThemeIDs: Array(ownedThemeIDs),
             touchBest: touchBest,
+            unlockedTitleIDs: Array(unlockedTitleIDs),
+            equippedTitleID: equippedTitleID,
+            goldenMinesFound: goldenMinesFound,
+            gachaDraws: gachaDraws,
+            gachaJackpots: gachaJackpots,
+            bestWinStreak: bestWinStreak,
+            touchClears: touchClears,
             lastSyncedDeviceId: deviceId)
         await backup.save(uid: uid, data: snapshot)
     }
@@ -497,6 +696,7 @@ final class RankingStore: ObservableObject {
         if let suggestedName, !nicknameSetByUser {
             applyNicknameFromApple(suggestedName)
         }
+        refreshAchievements(announce: false)   // 머지된 통계로 새로 충족된 업적을 조용히 해금
         await backupToCloud(uid: uid)
     }
 
@@ -548,6 +748,34 @@ final class RankingStore: ObservableObject {
         ownedThemeIDs.formUnion(remote.ownedThemeIDs)
         ownedThemeIDs.insert("classic")
         persistThemes()
+
+        // 칭호: 영구 해금이라 기기와 무관하게 합집합(업적/구매 어느 것도 잃지 않게). 스타터는 항상 포함.
+        unlockedTitleIDs.formUnion(remote.unlockedTitleIDs)
+        unlockedTitleIDs.formUnion(Title.starterIDs)
+        persistTitles()
+        // 장착 칭호: 로컬이 비어 있고 remote가 보유 중인 칭호를 장착했으면 그걸 채택.
+        if equippedTitleID == nil, let rid = remote.equippedTitleID, unlockedTitleIDs.contains(rid) {
+            equippedTitleID = rid
+            defaults.set(rid, forKey: Keys.equippedTitle)
+        }
+        // 업적 카운터: 코인/아이템과 동일 정책(같은 기기 max / 다른 기기 합산). bestWinStreak는 항상 max(최선값).
+        if remote.lastSyncedDeviceId == deviceId {
+            goldenMinesFound = max(goldenMinesFound, remote.goldenMinesFound)
+            gachaDraws       = max(gachaDraws, remote.gachaDraws)
+            gachaJackpots    = max(gachaJackpots, remote.gachaJackpots)
+            touchClears      = max(touchClears, remote.touchClears)
+        } else {
+            goldenMinesFound += remote.goldenMinesFound
+            gachaDraws       += remote.gachaDraws
+            gachaJackpots    += remote.gachaJackpots
+            touchClears      += remote.touchClears
+        }
+        bestWinStreak = max(bestWinStreak, remote.bestWinStreak)
+        defaults.set(goldenMinesFound, forKey: Keys.goldenMinesFound)
+        defaults.set(gachaDraws, forKey: Keys.gachaDraws)
+        defaults.set(gachaJackpots, forKey: Keys.gachaJackpots)
+        defaults.set(bestWinStreak, forKey: Keys.bestWinStreak)
+        defaults.set(touchClears, forKey: Keys.touchClears)
 
         // 협동 최고 기록: 기기와 무관하게 "더 빠른(작은) 쪽"을 남긴다(기록은 합산이 아니라 최선값).
         if let remoteTouch = remote.touchBest {
@@ -621,6 +849,18 @@ final class RankingStore: ObservableObject {
         persistThemes()
         AppThemeManager.shared.selectedID = "classic"
 
+        // 칭호·업적: 스타터만 남기고 초기화
+        unlockedTitleIDs = Title.starterIDs
+        persistTitles()
+        equippedTitleID = nil
+        defaults.set("", forKey: Keys.equippedTitle)
+        goldenMinesFound = 0; defaults.set(0, forKey: Keys.goldenMinesFound)
+        gachaDraws = 0;       defaults.set(0, forKey: Keys.gachaDraws)
+        gachaJackpots = 0;    defaults.set(0, forKey: Keys.gachaJackpots)
+        bestWinStreak = 0;    defaults.set(0, forKey: Keys.bestWinStreak)
+        currentWinStreak = 0; defaults.set(0, forKey: Keys.currentWinStreak)
+        touchClears = 0;      defaults.set(0, forKey: Keys.touchClears)
+
         // 광고/동기화 상태
         adsWatchedToday = 0
         defaults.set(0, forKey: Keys.adsWatchedToday)
@@ -684,6 +924,7 @@ final class RankingService {
                 try await ensureSignedIn()
                 try await db.collection(collection).document(docId).setData([
                     "name": e.name,
+                    "title": e.title,
                     "difficulty": e.difficulty,
                     "timeSec": e.timeSec,
                     "deviceId": e.deviceId,
@@ -709,20 +950,22 @@ final class RankingService {
                   let time = (doc.get("timeSec") as? NSNumber)?.intValue else { return nil }
             let device = doc.get("deviceId") as? String ?? ""
             let ts = (doc.get("createdAt") as? Timestamp)?.dateValue() ?? Date()
+            let title = doc.get("title") as? String ?? ""
             return ScoreEntry(id: doc.documentID, name: name, difficulty: diff,
-                              timeSec: time, date: ts, deviceId: device)
+                              timeSec: time, date: ts, deviceId: device, title: title)
         }
         return Array(all.sorted { $0.timeSec < $1.timeSec }.prefix(limit))
     }
 
     /// 협동("너에게 닿기를") 개인 최고 기록을 1기기 1행으로 갱신(upsert). 문서 ID = deviceId.
-    func submitTouchBest(name: String, timeSec: Int, deviceId: String) {
+    func submitTouchBest(name: String, timeSec: Int, deviceId: String, title: String) {
         let docId = deviceId
         Task {
             do {
                 try await ensureSignedIn()
                 try await db.collection(touchCollection).document(docId).setData([
                     "name": name,
+                    "title": title,
                     "timeSec": timeSec,
                     "deviceId": deviceId,
                     "createdAt": FieldValue.serverTimestamp()
@@ -744,15 +987,16 @@ final class RankingService {
                   let time = (doc.get("timeSec") as? NSNumber)?.intValue else { return nil }
             let device = doc.get("deviceId") as? String ?? ""
             let ts = (doc.get("createdAt") as? Timestamp)?.dateValue() ?? Date()
+            let title = doc.get("title") as? String ?? ""
             return ScoreEntry(id: doc.documentID, name: name, difficulty: "touch",
-                              timeSec: time, date: ts, deviceId: device)
+                              timeSec: time, date: ts, deviceId: device, title: title)
         }
         return Array(all.sorted { $0.timeSec < $1.timeSec }.prefix(limit))
     }
     #else
     func submitBest(_ e: ScoreEntry) {}
     func top(difficulty d: Difficulty, limit: Int) async throws -> [ScoreEntry] { [] }
-    func submitTouchBest(name: String, timeSec: Int, deviceId: String) {}
+    func submitTouchBest(name: String, timeSec: Int, deviceId: String, title: String) {}
     func topTouch(limit: Int) async throws -> [ScoreEntry] { [] }
     #endif
 }
@@ -773,6 +1017,13 @@ struct UserBackupData {
     var ownedConverters: Int       // 보유 변환기 수(모든 모드 공용).
     var ownedThemeIDs: [String]    // 구매한 색상 테마 id 목록.
     var touchBest: Int?            // "너에게 닿기를"(협동) 최고 기록(초). 없으면 nil.
+    var unlockedTitleIDs: [String] // 보유(해금·구매)한 칭호 id 목록.
+    var equippedTitleID: String?   // 장착 칭호 id. 없으면 nil.
+    var goldenMinesFound: Int      // 황금지뢰 누적 발견 수.
+    var gachaDraws: Int            // 뽑기 누적 횟수.
+    var gachaJackpots: Int         // x3 뽑기 잭팟 누적 횟수.
+    var bestWinStreak: Int         // 대전 최고 연승.
+    var touchClears: Int           // 협동 누적 성공 횟수.
     var lastSyncedDeviceId: String
 }
 
@@ -807,6 +1058,13 @@ final class UserBackupService {
                 "ownedConverters": data.ownedConverters,
                 "ownedThemeIDs": data.ownedThemeIDs,
                 "touchBest": data.touchBest ?? 0,   // 0 = 미기록(로드 시 nil로 환원)
+                "unlockedTitleIDs": data.unlockedTitleIDs,
+                "equippedTitleID": data.equippedTitleID ?? "",   // "" = 미착용(로드 시 nil로 환원)
+                "goldenMinesFound": data.goldenMinesFound,
+                "gachaDraws": data.gachaDraws,
+                "gachaJackpots": data.gachaJackpots,
+                "bestWinStreak": data.bestWinStreak,
+                "touchClears": data.touchClears,
                 "lastSyncedDeviceId": data.lastSyncedDeviceId,
                 "schemaVersion": Self.schemaVersion,
                 "updatedAt": FieldValue.serverTimestamp()
@@ -834,6 +1092,7 @@ final class UserBackupService {
                                   timeSec: timeSec, date: date, deviceId: "")
             }
             let touch = (d["touchBest"] as? NSNumber)?.intValue ?? 0
+            let equipped = d["equippedTitleID"] as? String ?? ""
             return UserBackupData(
                 nickname: d["nickname"] as? String ?? "",
                 nicknameSetByUser: d["nicknameSetByUser"] as? Bool ?? false,
@@ -847,6 +1106,13 @@ final class UserBackupService {
                 ownedConverters: (d["ownedConverters"] as? NSNumber)?.intValue ?? 0,
                 ownedThemeIDs: d["ownedThemeIDs"] as? [String] ?? ["classic"],
                 touchBest: touch > 0 ? touch : nil,
+                unlockedTitleIDs: d["unlockedTitleIDs"] as? [String] ?? [],
+                equippedTitleID: equipped.isEmpty ? nil : equipped,
+                goldenMinesFound: (d["goldenMinesFound"] as? NSNumber)?.intValue ?? 0,
+                gachaDraws: (d["gachaDraws"] as? NSNumber)?.intValue ?? 0,
+                gachaJackpots: (d["gachaJackpots"] as? NSNumber)?.intValue ?? 0,
+                bestWinStreak: (d["bestWinStreak"] as? NSNumber)?.intValue ?? 0,
+                touchClears: (d["touchClears"] as? NSNumber)?.intValue ?? 0,
                 lastSyncedDeviceId: d["lastSyncedDeviceId"] as? String ?? "")
         } catch {
             print("내 정보 복원 읽기 실패(\(uid)): \(error)")

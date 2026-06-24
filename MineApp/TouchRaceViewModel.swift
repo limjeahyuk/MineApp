@@ -24,6 +24,8 @@ final class TouchRaceViewModel: ObservableObject {
     @Published private(set) var failure: MatchError?
     @Published private(set) var rematching = false     // 같은 상대와 재대결 합의를 기다리는 중
     @Published private(set) var opponentName = "상대"
+    /// 파트너가 장착한 칭호 — 닉네임 밑 배지. 없으면 "".
+    @Published private(set) var opponentTitle = ""
     @Published private(set) var opponentLeft = false
     /// 파트너가 울린 확성기 화살표(잠시 떴다 사라짐). 보드 뷰가 방향을 그린다.
     @Published private(set) var pings: [Ping] = []
@@ -95,6 +97,7 @@ final class TouchRaceViewModel: ObservableObject {
             do {
                 let info = try await self.matchInfo(for: entry)
                 self.opponentName = info.opponentName
+                self.opponentTitle = info.opponentTitle
                 // 같은 시드 → 양쪽 동일 보드. 시드에서 정한 두 시작점 중 호스트=A, 게스트=B.
                 self.game.startShared(seed: info.seed, asHost: info.isHost)
                 self.flow = .racing
@@ -136,6 +139,7 @@ final class TouchRaceViewModel: ObservableObject {
             do {
                 let info = try await self.service.rematch()
                 self.opponentName = info.opponentName
+                self.opponentTitle = info.opponentTitle
                 self.rematching = false
                 self.game.startShared(seed: info.seed, asHost: info.isHost)
                 self.flow = .racing

@@ -56,6 +56,8 @@ struct RootView: View {
     @ObservedObject private var appTheme = AppThemeManager.shared
     /// 방 초대 딥링크(mineapp://)로 들어온 입장 요청을 받아 해당 방으로 들어간다.
     @ObservedObject private var deepLink = DeepLinkRouter.shared
+    /// 칭호 해금 축하 배너를 띄우려고 관찰한다(통계가 바뀌면 RankingStore가 pendingUnlockToast를 채운다).
+    @ObservedObject private var ranking = RankingStore.shared
 
     var body: some View {
         ZStack {
@@ -71,10 +73,28 @@ struct RootView: View {
         }
         // system이면 nil → 기기 설정을 따르고, light/dark면 그 모드로 고정한다.
         .preferredColorScheme(theme.mode.colorScheme)
+        // 어디서든 새 칭호를 얻으면 상단에 잠깐 축하 배너를 띄운다.
+        .overlay(alignment: .top) { unlockBanner }
+        .animation(.spring(response: 0.4, dampingFraction: 0.85), value: ranking.pendingUnlockToast?.id)
         // 콜드 런치: onOpenURL이 화면보다 먼저 도착해 보관해 둔 입장 요청을 소비한다.
         .onAppear(perform: consumePendingDeepLink)
         // 웜 런치(앱 실행 중 링크 탭): 새 입장 요청이 들어오면 소비한다.
         .onChange(of: deepLink.pendingLaunch?.id) { _, _ in consumePendingDeepLink() }
+    }
+
+    /// 갓 해금한 칭호 축하 배너 — 잠깐 떴다 자동으로 사라진다.
+    @ViewBuilder
+    private var unlockBanner: some View {
+        if let title = ranking.pendingUnlockToast {
+            TitleUnlockBanner(title: title)
+                .padding(.top, 8)
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .onAppear {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.8) {
+                        if ranking.pendingUnlockToast?.id == title.id { ranking.pendingUnlockToast = nil }
+                    }
+                }
+        }
     }
 
     /// 대기 중인 딥링크 입장 요청이 있으면 해당 방으로 전환하고 비운다.
@@ -140,6 +160,8 @@ struct StartView: View {
     @State private var showShop = false
     /// 상점을 열 때 처음 보여줄 탭(코인 칩→충전, 뽑기 카드→뽑기).
     @State private var shopInitialTab: ShopView.Tab = .coins
+    /// 업적/칭호 시트 표시 여부
+    @State private var showAchievements = false
 
     /// 코인 잔액을 상단 칩에 실시간으로 보여주려고 관찰한다.
     @ObservedObject private var store = RankingStore.shared
@@ -185,16 +207,17 @@ struct StartView: View {
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }
-        .sheet(isPresented: $showMulti) {
-            MultiMenuSheet { launch in
+        .fullScreenCover(isPresented: $showMulti) {
+            MultiplayerMenuView(onLaunch: { launch in
                 showMulti = false
                 onLaunch(launch)
-            }
-            .presentationDetents([.large])
-            .presentationDragIndicator(.visible)
+            }, onClose: { showMulti = false })
         }
         .sheet(isPresented: $showRanking) {
             RankingView(onClose: { showRanking = false })
+        }
+        .sheet(isPresented: $showAchievements) {
+            AchievementsView(onClose: { showAchievements = false })
         }
         .sheet(isPresented: $showTutorial) {
             TutorialView(onClose: { showTutorial = false })
@@ -265,6 +288,7 @@ struct StartView: View {
         HStack(spacing: 12) {
             iconButton(systemName: "book.fill", label: "가이드") { showTutorial = true }
             iconButton(systemName: "trophy.fill", label: "랭킹") { showRanking = true }
+            iconButton(systemName: "rosette", label: "업적") { showAchievements = true }
             iconButton(systemName: "person.fill", label: "내 정보") { showProfile = true }
             iconButton(systemName: "gearshape.fill", label: "설정") { showSettings = true }
         }
@@ -336,436 +360,6 @@ struct StartView: View {
             Text("플레이 모드를 선택하세요")
                 .font(.system(size: 14, weight: .medium))
                 .foregroundColor(Theme.textSecondary)
-        }
-    }
-}
-
-/// 멀티 메뉴 시트 — 멀티 카드를 누르면 뜬다.
-/// 위에서 게임(지뢰찾기·보물찾기)을 고르고, 아래에서 그 게임의 대전 방식을 선택한다.
-private struct MultiMenuSheet: View {
-    let onLaunch: (GameLaunch) -> Void
-
-    /// 어떤 게임으로 대전할지 — 시트 맨 위 스위처에서 고른다.
-    enum Game: String, CaseIterable, Identifiable {
-        case mine, treasure, touch
-        var id: String { rawValue }
-        var emoji: String {
-            switch self {
-            case .mine:     return "💣"
-            case .treasure: return "💎"
-            case .touch:    return "🤝"
-            }
-        }
-        var title: String {
-            switch self {
-            case .mine:     return "지뢰찾기"
-            case .treasure: return "보물찾기"
-            case .touch:    return "너에게 닿기를"
-            }
-        }
-        var tagline: String {
-            switch self {
-            case .mine:     return "레이스 · 대결 · 협동"
-            case .treasure: return "가운데 보물까지 먼저!"
-            case .touch:    return "길 뚫어 서로 만나기"
-            }
-        }
-        var accent: Color {
-            switch self {
-            case .mine:     return Color(red: 0.25, green: 0.55, blue: 0.95)
-            case .treasure: return Color(red: 0.95, green: 0.74, blue: 0.24)
-            case .touch:    return Color(red: 0.40, green: 0.70, blue: 0.55)
-            }
-        }
-    }
-
-    @State private var game: Game = .mine
-
-    // 지뢰찾기 설정 — 종류 / 난이도
-    @State private var rule: RaceRule = .speed
-    @State private var difficulty: Difficulty = .intermediate
-    /// 코드로 참가 입력값 (두 게임 공용)
-    @State private var code = ""
-    private var normalizedCode: String { RoomCode.normalize(code) }
-
-    private let sheetBackground = Theme.surface
-    private let ruleAccent = Color(red: 0.92, green: 0.32, blue: 0.55)        // 종류 = 핑크
-    private let difficultyAccent = Color(red: 0.96, green: 0.74, blue: 0.18)  // 난이도 = 노랑
-    private let difficultyText = Color(red: 0.20, green: 0.13, blue: 0.0)     // 노랑 위 글씨(어두운 색)
-    private let friendAccent = Color(red: 0.55, green: 0.35, blue: 0.85)
-    private let raceColor = Color(red: 0.20, green: 0.55, blue: 0.95)         // 레이스/온라인 = 파랑
-    private let botColor = Color(red: 0.20, green: 0.62, blue: 0.50)          // 봇/랜덤 = 초록
-
-    /// 베이스 색을 살짝 밝은→진한으로 흐르는 그라데이션으로 — 버튼에 입체감을 준다.
-    private func grad(_ c: Color) -> LinearGradient {
-        LinearGradient(colors: [c, c.opacity(0.80)],
-                       startPoint: .topLeading, endPoint: .bottomTrailing)
-    }
-
-    var body: some View {
-        ScrollView(showsIndicators: false) {
-            VStack(spacing: 20) {
-                header
-                gameSwitcher
-                Group {
-                    switch game {
-                    case .mine:     mineSection
-                    case .treasure: treasureSection
-                    case .touch:    touchSection
-                    }
-                }
-                .transition(.opacity)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 20)
-            .padding(.top, 18)
-            .padding(.bottom, 30)
-            .animation(.easeInOut(duration: 0.22), value: game)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(sheetBackground.ignoresSafeArea())
-    }
-
-    private var header: some View {
-        VStack(spacing: 5) {
-            Text("멀티 플레이")
-                .font(.system(size: 22, weight: .heavy, design: .rounded))
-                .foregroundColor(Theme.text)
-            Text("게임을 고르고 대전 방식을 선택하세요")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundColor(Theme.textSecondary)
-        }
-    }
-
-    // MARK: 게임 스위처 — 지뢰찾기 / 보물찾기
-
-    private var gameSwitcher: some View {
-        HStack(spacing: 12) {
-            ForEach(Game.allCases) { gameTab($0) }
-        }
-    }
-
-    private func gameTab(_ g: Game) -> some View {
-        let selected = g == game
-        return Button {
-            Haptics.tap()
-            game = g
-        } label: {
-            VStack(spacing: 9) {
-                Text(g.emoji)
-                    .font(.system(size: 30))
-                    .frame(width: 58, height: 58)
-                    .background(Circle().fill(selected
-                        ? Color.white.opacity(0.22)
-                        : g.accent.opacity(0.15)))
-                VStack(spacing: 2) {
-                    Text(g.title)
-                        .font(.system(size: 15, weight: .bold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                    Text(g.tagline)
-                        .font(.system(size: 11, weight: .medium))
-                        .opacity(0.9)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                }
-                .foregroundColor(selected ? .white : Theme.textSecondary)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 16)
-            .background(
-                RoundedRectangle(cornerRadius: 20)
-                    .fill(selected ? AnyShapeStyle(grad(g.accent)) : AnyShapeStyle(Theme.fill))
-                    .overlay(RoundedRectangle(cornerRadius: 20)
-                        .stroke(selected ? Color.clear : Theme.border.opacity(0.5), lineWidth: 1))
-                    .shadow(color: selected ? g.accent.opacity(0.40) : .clear, radius: 12, y: 6)
-            )
-        }
-        .buttonStyle(.plain)
-    }
-
-    // MARK: 지뢰찾기 — 종류 · 난이도 · 대전 방식
-
-    private var mineSection: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 9) {
-                sectionLabel("종류", accent: ruleAccent)
-                rulePicker
-            }
-            VStack(alignment: .leading, spacing: 9) {
-                sectionLabel("난이도", accent: difficultyAccent)
-                difficultyPicker
-            }
-            VStack(alignment: .leading, spacing: 10) {
-                sectionLabel("대전 방식", accent: Game.mine.accent)
-                HStack(spacing: 10) {
-                    tallButton(icon: "person.2.fill", title: "멀티 레이스",
-                               subtitle: "실시간 상대 매칭", color: raceColor) {
-                        onLaunch(.quickRace(difficulty, rule))
-                    }
-                    tallButton(icon: "cpu", title: "봇과 대전",
-                               subtitle: "오프라인 연습", color: botColor) {
-                        onLaunch(.bot(difficulty, rule))
-                    }
-                }
-                actionRow(icon: "person.badge.plus", title: "방 만들기",
-                          subtitle: "이 설정으로 코드를 발급해 초대", color: friendAccent) {
-                    onLaunch(.hostRoom(difficulty, rule))
-                }
-                joinRow(accent: friendAccent) {
-                    onLaunch(.joinRoom(code: normalizedCode))
-                }
-            }
-        }
-    }
-
-    // MARK: 보물찾기 — 온라인 대전 · 혼자 연습
-
-    private var treasureSection: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            treasureBlurb
-            VStack(alignment: .leading, spacing: 10) {
-                sectionLabel("대전 방식", accent: Game.treasure.accent)
-                actionRow(icon: "bolt.fill", title: "온라인 랜덤 매칭",
-                          subtitle: "같은 보드에서 먼저 보물 찾기", color: botColor) {
-                    onLaunch(.treasureOnline(.quick))
-                }
-                actionRow(icon: "person.badge.plus", title: "친구와 방 만들기",
-                          subtitle: "코드를 발급해 초대", color: friendAccent) {
-                    onLaunch(.treasureOnline(.host))
-                }
-                joinRow(accent: friendAccent) {
-                    onLaunch(.treasureOnline(.join(code: normalizedCode)))
-                }
-            }
-            VStack(alignment: .leading, spacing: 10) {
-                sectionLabel("혼자", accent: Theme.textTertiary)
-                actionRow(icon: "person.fill", title: "혼자 연습",
-                          subtitle: "가운데 보물까지 길 뚫기",
-                          color: Game.treasure.accent, filled: false) {
-                    onLaunch(.treasureSolo)
-                }
-            }
-        }
-    }
-
-    /// 보물찾기 규칙을 한 줄로 안내하는 작은 카드.
-    private var treasureBlurb: some View {
-        HStack(spacing: 11) {
-            Text("💎").font(.system(size: 22))
-            Text("지뢰밭을 헤치고 같은 보드의 가운데 보물까지 먼저 도달하면 승리해요.")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundColor(Theme.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-        }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 14).fill(Theme.fill))
-    }
-
-    // MARK: 너에게 닿기를 — 협동(랜덤·방 만들기·코드 참가)
-
-    private var touchSection: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            touchBlurb
-            VStack(alignment: .leading, spacing: 10) {
-                sectionLabel("함께하기", accent: Game.touch.accent)
-                actionRow(icon: "bolt.fill", title: "온라인 랜덤 매칭",
-                          subtitle: "길을 뚫어 서로 만나기", color: botColor) {
-                    onLaunch(.touchOnline(.quick))
-                }
-                actionRow(icon: "person.badge.plus", title: "친구와 방 만들기",
-                          subtitle: "코드를 발급해 초대", color: friendAccent) {
-                    onLaunch(.touchOnline(.host))
-                }
-                joinRow(accent: friendAccent) {
-                    onLaunch(.touchOnline(.join(code: normalizedCode)))
-                }
-            }
-        }
-    }
-
-    /// "너에게 닿기를" 규칙을 한 줄로 안내하는 작은 카드.
-    private var touchBlurb: some View {
-        HStack(spacing: 11) {
-            Text("🤝").font(.system(size: 22))
-            Text("80×80 보드 양 끝에서 시작해, 안개를 헤치고 길을 뚫어 서로 만나면 둘 다 성공! 걸린 시간이 협동 랭킹에 올라가요.")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundColor(Theme.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-        }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 14).fill(Theme.fill))
-    }
-
-    // MARK: 공용 컴포넌트
-
-    private func sectionLabel(_ text: String, accent: Color) -> some View {
-        HStack(spacing: 7) {
-            Circle().fill(accent).frame(width: 7, height: 7)
-            Text(text)
-                .font(.system(size: 13, weight: .bold))
-                .foregroundColor(Theme.textSecondary)
-            Spacer()
-        }
-    }
-
-    /// 세로로 큰 메인 대전 버튼 (레이스 / 봇) — 둘을 가로로 나란히 둔다.
-    private func tallButton(icon: String, title: String, subtitle: String,
-                            color: Color, action: @escaping () -> Void) -> some View {
-        Button {
-            Haptics.tap()
-            action()
-        } label: {
-            VStack(spacing: 9) {
-                Image(systemName: icon)
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundColor(.white)
-                    .frame(width: 46, height: 46)
-                    .background(Circle().fill(Color.white.opacity(0.22)))
-                Text(title)
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundColor(.white)
-                Text(subtitle)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(.white.opacity(0.9))
-            }
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: .infinity)
-            .frame(height: 128)
-            .background(RoundedRectangle(cornerRadius: 18).fill(grad(color))
-                .shadow(color: color.opacity(0.33), radius: 10, y: 5))
-        }
-        .buttonStyle(.plain)
-    }
-
-    /// 가로로 긴 액션 행 (방 만들기 · 온라인 매칭 · 혼자 연습 등).
-    /// filled=false면 채움 대신 테두리 스타일(보조 액션)로.
-    private func actionRow(icon: String, title: String, subtitle: String,
-                           color: Color, filled: Bool = true,
-                           action: @escaping () -> Void) -> some View {
-        Button {
-            Haptics.tap()
-            action()
-        } label: {
-            HStack(spacing: 13) {
-                Image(systemName: icon)
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundColor(filled ? .white : color)
-                    .frame(width: 42, height: 42)
-                    .background(Circle().fill(filled ? Color.white.opacity(0.22) : color.opacity(0.16)))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundColor(filled ? .white : Theme.text)
-                    Text(subtitle)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(filled ? .white.opacity(0.9) : Theme.textSecondary)
-                }
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundColor(filled ? .white.opacity(0.9) : Theme.textTertiary)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-            .background(
-                RoundedRectangle(cornerRadius: 16)
-                    .fill(filled ? AnyShapeStyle(grad(color)) : AnyShapeStyle(Theme.fill))
-                    .overlay(RoundedRectangle(cornerRadius: 16)
-                        .stroke(filled ? Color.clear : color.opacity(0.35), lineWidth: 1))
-                    .shadow(color: filled ? color.opacity(0.28) : .clear, radius: 8, y: 4)
-            )
-        }
-        .buttonStyle(.plain)
-    }
-
-    /// 코드 입력 + 참가 버튼 (두 게임 공용 — 누른 게임에 맞춰 action을 넘긴다).
-    private func joinRow(accent: Color, action: @escaping () -> Void) -> some View {
-        HStack(spacing: 8) {
-            TextField("", text: Binding(get: { code }, set: { code = RoomCode.normalize($0) }),
-                      prompt: Text("코드로 참가 (예: ABC234)").foregroundColor(Theme.textTertiary))
-                .font(.system(size: 16, weight: .bold, design: .monospaced))
-                .foregroundColor(Theme.text)
-                .tracking(3)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.characters)
-                .padding(.horizontal, 14)
-                .frame(height: 50)
-                .background(RoundedRectangle(cornerRadius: 14).fill(Theme.fill))
-
-            Button {
-                Haptics.tap()
-                action()
-            } label: {
-                Text("참가")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(.white)
-                    .frame(width: 74, height: 50)
-                    .background(RoundedRectangle(cornerRadius: 14)
-                        .fill(normalizedCode.count >= 4 ? AnyShapeStyle(grad(accent)) : AnyShapeStyle(Theme.fillElevated)))
-            }
-            .buttonStyle(.plain)
-            .disabled(normalizedCode.count < 4)
-        }
-    }
-
-    /// 승리 규칙 선택 (스피드 / 지뢰 대결 / 합동)
-    private var rulePicker: some View {
-        HStack(spacing: 8) {
-            ForEach(RaceRule.allCases, id: \.rawValue) { r in
-                Button {
-                    Haptics.tap()
-                    rule = r
-                } label: {
-                    VStack(spacing: 3) {
-                        Text(r.title)
-                            .font(.system(size: 14, weight: .bold))
-                        Text(r.subtitle)
-                            .font(.system(size: 10, weight: .medium))
-                            .opacity(0.85)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.center)
-                            .minimumScaleFactor(0.8)
-                    }
-                    .foregroundColor(rule == r ? .white : Theme.textSecondary)
-                    .frame(maxWidth: .infinity, minHeight: 58)
-                    .padding(.vertical, 10)
-                    .background(RoundedRectangle(cornerRadius: 12)
-                        .fill(rule == r ? AnyShapeStyle(grad(ruleAccent)) : AnyShapeStyle(Theme.fill)))
-                }
-                .buttonStyle(.plain)
-            }
-        }
-    }
-
-    /// 난이도 선택 (초급 / 중급 / 고급 / 최고급)
-    private var difficultyPicker: some View {
-        HStack(spacing: 8) {
-            ForEach(Difficulty.allCases) { d in
-                Button {
-                    Haptics.tap()
-                    difficulty = d
-                } label: {
-                    VStack(spacing: 3) {
-                        Text(d.rawValue)
-                            .font(.system(size: 14, weight: .bold))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                        Text("\(d.rows)×\(d.cols)")
-                            .font(.system(size: 10, weight: .medium))
-                            .opacity(0.85)
-                            .minimumScaleFactor(0.8)
-                    }
-                    .foregroundColor(difficulty == d ? difficultyText : Theme.textSecondary)
-                    .frame(maxWidth: .infinity, minHeight: 52)
-                    .padding(.vertical, 8)
-                    .background(RoundedRectangle(cornerRadius: 12)
-                        .fill(difficulty == d ? AnyShapeStyle(grad(difficultyAccent)) : AnyShapeStyle(Theme.fill)))
-                }
-                .buttonStyle(.plain)
-            }
         }
     }
 }
@@ -950,6 +544,14 @@ private struct ProfileView: View {
                 }
             }
             .buttonStyle(.plain)
+            // 장착 칭호 — 닉네임 밑 배지(없으면 안내). 변경은 업적 탭에서.
+            if store.equippedTitleName.isEmpty {
+                Text("칭호 미착용 · 업적 탭에서 칭호를 얻어 보세요")
+                    .font(.system(size: 11))
+                    .foregroundColor(Theme.textTertiary)
+            } else {
+                TitleBadgeView(name: store.equippedTitleName, size: 11)
+            }
             Text("닉네임을 눌러 변경할 수 있어요")
                 .font(.system(size: 12))
                 .foregroundColor(Theme.textSecondary)

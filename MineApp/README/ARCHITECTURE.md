@@ -98,7 +98,9 @@ RootView (StartView.swift)
 
 ## 4. 화면 / 입력
 
-- **`StartView.swift`** — 홈. `RootView`가 `GameLaunch`로 화면 전환. **솔로 / 멀티** 두 카드 + 아이콘 행(가이드·랭킹·내정보·환경설정). 솔로 → 난이도 선택 시트(`DifficultyPicker`). 멀티 → `MultiMenuSheet`: 맨 위 **게임 스위처(지뢰찾기/보물찾기)** 로 게임을 고르고 그 게임의 대전 방식을 선택한다. 지뢰찾기는 종류(스피드/지뢰 대결/합동)·난이도 + 레이스·봇·방 만들기·코드 참가, 보물찾기는 온라인 랜덤·방 만들기·코드 참가 + 혼자 연습. `ProfileView`(내 정보) / `SettingsView`(닉네임·테마·햅틱) 시트 포함.
+- **`StartView.swift`** — 홈. `RootView`가 `GameLaunch`로 화면 전환. **솔로 / 멀티** 두 카드 + 아이콘 행(가이드·랭킹·업적·내정보·환경설정). 솔로 → 난이도 선택 시트(`DifficultyPicker`). 멀티 → `MultiplayerMenuView`(전용 페이지, `fullScreenCover`). `ProfileView`(내 정보) / `SettingsView`(닉네임·테마·햅틱) 시트 포함.
+- **`MultiplayerMenuView.swift`** — 멀티 전용 페이지. 상단 네비바(뒤로·제목·코인) + **게임 스위처(지뢰찾기/보물찾기/너에게 닿기를)**. 지뢰찾기는 **종류(스피드/지뢰 대결/합동)·난이도를 한 카드**에 묶고(합동은 `RaceRule.allowedDifficulties`로 **고급·최고급만**), 그 아래 대전 방식을 부제 달린 리스트(랜덤 매칭·봇·방 만들기·코드 참가)로 편다. 보물찾기·너에게 닿기를는 안내 + 랜덤·방 만들기·코드 참가(보물찾기는 혼자 연습 추가).
+- **`RankingView.swift`** — 랭킹. 상단 **[솔로 랭킹 | 대전·협동] 세그먼트**. 솔로는 난이도별 내 기록 + 전체 온라인 랭킹(좌우 스와이프), 대전·협동은 대전 승패 전적 + 협동(너에게 닿기를) 최고 기록·전체 등수.
 - **`ContentView.swift`** — 싱글/오프라인 판코드 게임 화면. 반응형 보드(화면 너비에 맞춰 칸 크기 조절, 큰 판은 스크롤), 좌상단 홈 버튼, 대전 모드일 때만 판 코드 패널.
 - **`BoardView.swift`** — 그리드 레이아웃.
 - **`CellView.swift`** — 한 칸. 탭=열기, 롱프레스=깃발. 숫자 색상·지뢰·깃발·오답(❌) 렌더.
@@ -134,4 +136,17 @@ RootView (StartView.swift)
 | 봇 난이도/완주 시간 | `Multiplayer.swift` `MockMatchService` |
 | 레이스 승패·진행률 | `RaceViewModel.swift` |
 | 화면 방향 | `MineAppApp.swift` `setAppOrientation` / `Difficulty.prefersLandscape` |
+| 칭호·업적 추가/조건 변경 | `Title.swift` `Title.all`(카탈로그) + 평가는 `Ranking.swift` `goalProgress`/`refreshAchievements` |
+| 이름 밑 칭호 배지 | `Title.swift` `TitleBadgeView`(이름 문자열로 희귀도 색 복원) |
+
+---
+
+## 8. 칭호 / 업적 (Title / Achievement)
+
+도전과제를 깨거나 코인으로 사서 얻는 **칭호**를 닉네임 밑에 작게 표시한다. **색상 테마(스킨) 시스템과 같은 패턴**(보유=id 집합, 코인 구매, 영구 자산+클라우드 백업).
+
+- **`Title.swift`** — 순수 데이터. `Title`(id·name·rarity·source·hint·hidden) + `Goal`(업적 조건) + `TitleSource`(starter/achievement/purchase) + `TitleRarity`(색). 전체 카탈로그는 **`Title.all` 한 곳**(추가는 여기 한 줄). `Title.byName`은 랭킹/멀티가 주고받는 이름 문자열에서 희귀도 색을 복원한다. `TitleBadgeView`가 이름 밑 배지(공용).
+- **`Ranking.swift`(`RankingStore`)** — 보유(`unlockedTitleIDs`)·장착(`equippedTitleID`)·누적 카운터(`goldenMinesFound`·`gachaDraws`·`gachaJackpots`·`bestWinStreak`·`touchClears`)를 보관. `goalProgress`가 통계로 진행도를 계산하고, `refreshAchievements()`가 충족된 업적을 해금(통계 바뀌는 모든 지점에서 호출: 솔로 클리어·대전·협동·황금지뢰·뽑기). `equip`/`purchaseTitle`(=`purchaseTheme` 복제). 모두 UserDefaults + (Apple 연동 시) `users/{uid}`에 union 백업.
+- **`AchievementsView.swift`** — 홈 아이콘 행의 **업적** 진입. `[도전과제|칭호]` 세그먼트. 도전과제는 진행 바·해금, 칭호는 착용/코인 구매(상점 테마 갤러리 패턴). 해금 시 `RootView`가 `pendingUnlockToast`를 보고 상단 `TitleUnlockBanner`를 띄운다.
+- **노출 위치(이름 밑 배지)** — 대전 `MultiplayerView`, 협동 `TouchMultiplayerView`, 보물 `TreasureMultiplayerView`, 랭킹 `RankingView`, 내 정보 `ProfileView`. 멀티는 Firestore `matches` 문서의 `players[id]`에 `"title"` 필드를, 랭킹은 `scores`/`touchScores` 문서에 `"title"` 필드를 더해 전달한다(**기존 보안 규칙으로 충분 — 필드 추가일 뿐**).
 </content>

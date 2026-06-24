@@ -39,6 +39,9 @@ struct TreasureView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             }
 
+            // 변환기 발동 카운트다운 배너 — 보드 위에 잠깐(입력은 통과).
+            ConverterCountdownBanner(active: converterActive)
+
             if game.won { winOverlay }
         }
         .onChange(of: game.state) { _, s in
