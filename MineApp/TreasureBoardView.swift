@@ -12,6 +12,8 @@ struct TreasureBoardView: View {
     /// 자동깃발 발동 대기 — 켜지면 셀 탭이 onProbe로 간다(모델 좌표).
     var probeMode: Bool = false
     var onProbe: ((Int, Int) -> Void)? = nil
+    /// 복기 모드 — 게임이 끝난 뒤 보드를 보여줄 때 켜진다(가운데 💎로 이동).
+    var reviewing: Bool = false
 
     @State private var shakeAmount: CGFloat = 0   // 지뢰 밟을 때 보드 흔들기
 
@@ -29,29 +31,42 @@ struct TreasureBoardView: View {
     }
 
     var body: some View {
-        ScrollView([.horizontal, .vertical], showsIndicators: true) {
-            LazyVGrid(columns: columns, spacing: 1) {
-                ForEach(0..<(game.size * game.size), id: \.self) { idx in
-                    cellView(idx / game.size, idx % game.size)   // 화면 좌표
+        ScrollViewReader { proxy in
+            ScrollView([.horizontal, .vertical], showsIndicators: true) {
+                LazyVGrid(columns: columns, spacing: 1) {
+                    ForEach(0..<(game.size * game.size), id: \.self) { idx in
+                        cellView(idx / game.size, idx % game.size).id(idx)   // 화면 좌표
+                    }
+                }
+                .padding(3)
+                // 폭발 효과 — 보드 콘텐츠 위에 올려 스크롤과 함께 움직이게 한다.
+                .overlay(alignment: .topLeading) {
+                    ForEach(game.blasts) { b in
+                        let (dr, dc) = flip(b.r, b.c)
+                        TreasureBlast(cell: cell)
+                            .position(blastCenter(dr, dc))
+                            .allowsHitTesting(false)
+                    }
                 }
             }
-            .padding(3)
-            // 폭발 효과 — 보드 콘텐츠 위에 올려 스크롤과 함께 움직이게 한다.
-            .overlay(alignment: .topLeading) {
-                ForEach(game.blasts) { b in
-                    let (dr, dc) = flip(b.r, b.c)
-                    TreasureBlast(cell: cell)
-                        .position(blastCenter(dr, dc))
-                        .allowsHitTesting(false)
+            .background(RoundedRectangle(cornerRadius: 12).fill(Theme.boardFrame))
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .modifier(ShakeEffect(animatableData: shakeAmount))
+            // 지뢰를 밟을 때마다 보드를 잠깐 흔든다(터지는 충격감).
+            .onChange(of: game.minesHit) { _, _ in
+                withAnimation(.linear(duration: 0.4)) { shakeAmount += 1 }
+            }
+            // 복기 진입 시 가운데 보물(💎)이 화면 중앙에 오도록 이동한다.
+            // 중앙 칸은 뒤집어도 중앙이라(홀수 보드) 화면 좌표로 그대로 쓴다.
+            .onChange(of: reviewing) { _, on in
+                guard on else { return }
+                let idx = game.center * game.size + game.center
+                for delay in [0.0, 0.2, 0.45, 0.8] {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                        withAnimation(.easeInOut(duration: 0.4)) { proxy.scrollTo(idx, anchor: .center) }
+                    }
                 }
             }
-        }
-        .background(RoundedRectangle(cornerRadius: 12).fill(Theme.boardFrame))
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-        .modifier(ShakeEffect(animatableData: shakeAmount))
-        // 지뢰를 밟을 때마다 보드를 잠깐 흔든다(터지는 충격감).
-        .onChange(of: game.minesHit) { _, _ in
-            withAnimation(.linear(duration: 0.4)) { shakeAmount += 1 }
         }
     }
 

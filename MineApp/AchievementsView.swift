@@ -68,17 +68,124 @@ struct AchievementsView: View {
         }
         .animation(.spring(response: 0.35, dampingFraction: 0.8), value: toast)
         // 진입 시 최신 평가(혹시 모를 누락분 해금). 배너는 띄우지 않는다(시트 위라 안 보이므로).
-        .onAppear { store.refreshAchievements(announce: false) }
+        // 일일 도전과제도 자정을 넘겨 재진입했으면 새로 갱신한다.
+        .onAppear {
+            store.refreshAchievements(announce: false)
+            store.refreshDailyRewards()
+        }
     }
 
     // MARK: - 도전과제 탭
 
+    /// 일일 도전과제(코인 보상) 강조색 — 황금지뢰 금색(보상감).
+    private let goldAccent = Color(red: 0.96, green: 0.76, blue: 0.24)
+
+    /// 위: 매일 갱신되는 일일 도전과제(코인), 아래: 장기 업적(칭호 해금).
     private var challengesSection: some View {
+        VStack(spacing: 20) {
+            dailySection
+            achievementsList
+        }
+    }
+
+    // MARK: 오늘의 도전과제(일일)
+
+    private var dailySection: some View {
+        VStack(spacing: 10) {
+            HStack {
+                Text("오늘의 도전과제")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(Theme.textSecondary)
+                Spacer()
+                HStack(spacing: 4) {
+                    GoldenMineIcon(size: 13)
+                    Text(store.coins.formatted())
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundColor(Theme.textSecondary)
+                        .contentTransition(.numericText())
+                }
+            }
+            ForEach(store.todaysChallenges()) { dailyRow($0) }
+            Text("매일 자정에 새로 갱신돼요. 달성하면 코인을 받을 수 있어요.")
+                .font(.system(size: 11))
+                .foregroundColor(Theme.textTertiary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func dailyRow(_ c: DailyChallenge) -> some View {
+        let s = store.dailyState(c.kind)
+        return HStack(spacing: 12) {
+            ZStack {
+                Circle().fill((s.done ? goldAccent : Color.gray).opacity(0.16))
+                    .frame(width: 44, height: 44)
+                Image(systemName: c.icon)
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundColor(s.done ? goldAccent : Theme.textSecondary)
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                Text(c.title)
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundColor(Theme.text)
+                    .lineLimit(1)
+                if s.claimed {
+                    HStack(spacing: 4) {
+                        Image(systemName: "checkmark.seal.fill")
+                        Text("보상을 받았어요")
+                    }
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(Theme.textTertiary)
+                } else {
+                    progressBar(s.target > 0 ? Double(s.current) / Double(s.target) : 0, color: goldAccent)
+                    Text("\(s.current) / \(s.target)")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(Theme.textTertiary)
+                }
+            }
+            Spacer()
+            dailyTrailing(c, done: s.done, claimed: s.claimed)
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 14).fill(Theme.fill.opacity(0.5)))
+    }
+
+    /// 일일 미션 카드 오른쪽 — 받음 체크 / [받기] 버튼 / (미달성) 보상 표시.
+    @ViewBuilder
+    private func dailyTrailing(_ c: DailyChallenge, done: Bool, claimed: Bool) -> some View {
+        if claimed {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 22, weight: .bold))
+                .foregroundColor(goldAccent.opacity(0.55))
+        } else if done {
+            Button { claimDaily(c) } label: {
+                HStack(spacing: 3) {
+                    GoldenMineIcon(size: 13)
+                    Text("받기 +\(c.reward)")
+                }
+                .font(.system(size: 13, weight: .bold))
+                .foregroundColor(Color(red: 0.25, green: 0.16, blue: 0.0))   // 금색 위 짙은 글씨(대비)
+                .padding(.horizontal, 13).padding(.vertical, 8)
+                .background(Capsule().fill(goldAccent))
+            }
+            .buttonStyle(.plain)
+        } else {
+            HStack(spacing: 3) {
+                GoldenMineIcon(size: 12)
+                Text("+\(c.reward)")
+            }
+            .font(.system(size: 12, weight: .bold))
+            .foregroundColor(Theme.textTertiary)
+        }
+    }
+
+    // MARK: 장기 업적(칭호 해금)
+
+    private var achievementsList: some View {
         let total = Title.achievements.count
         let done = Title.achievements.filter { store.owns(titleID: $0.id) }.count
         return VStack(spacing: 10) {
             HStack {
-                Text("달성 \(done) / 전체 \(total)")
+                Text("업적 · 달성 \(done) / 전체 \(total)")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(Theme.textSecondary)
                 Spacer()
@@ -291,6 +398,13 @@ struct AchievementsView: View {
             Haptics.notify(.success)
             showToast("‘\(t.name)’ 칭호를 착용했어요!")
         }
+    }
+
+    /// 일일 미션 보상 받기 — 달성·미수령이면 코인을 지급하고 안내한다.
+    private func claimDaily(_ c: DailyChallenge) {
+        guard let reward = store.claimDaily(c.kind) else { return }
+        Haptics.notify(.success)
+        showToast("일일 보상 +\(reward) 코인을 받았어요!")
     }
 
     // MARK: - 작은 헬퍼

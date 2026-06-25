@@ -93,6 +93,10 @@ final class TouchModel: ObservableObject {
     /// 새 판에선 내 시작점으로 둔다(아직 아무것도 안 열었어도 위치를 알릴 수 있게).
     private(set) var lastOpened = (0, 0)
 
+    /// 두 사람이 처음 맞닿은 칸(끝난 뒤 "보드 보기" 복기에서 만남 지점을 강조·이동하는 데 쓴다).
+    /// 만나기 전이나 새 판에선 nil.
+    private(set) var meetPoint: (Int, Int)?
+
     struct Blast: Identifiable, Equatable { let id = UUID(); let r: Int; let c: Int }
 
     private var timer: Timer?
@@ -130,6 +134,7 @@ final class TouchModel: ObservableObject {
         converterTickets = min(converterSupplier(), GachaItem.converter.perGameCap)  // 변환기도 한 판 상한(1)까지
         converterRemaining = 0; converterDeadline = nil
         lastOpened = myStart                   // 아직 손수 연 칸이 없으면 내 시작점이 "내 위치"
+        meetPoint = nil                        // 새 판 → 이전 만남 지점 비우기
         blasts.removeAll(); stunned = false
         pendingSafe.removeAll(); pendingExploded.removeAll(); pendingMegaphones.removeAll()
         state = .playing
@@ -416,7 +421,7 @@ final class TouchModel: ObservableObject {
                 for (dr, dc) in Self.neighbors { stack.append((cr + dr, cc + dc)) }
             }
         }
-        for (rr, cc) in newly where checkMeet(rr, cc) { return true }
+        for (rr, cc) in newly where checkMeet(rr, cc) { meetPoint = (rr, cc); return true }
         return false
     }
 
@@ -484,7 +489,7 @@ final class TouchModel: ObservableObject {
             grid[r][c].owner = .opponent
         }
         reconcileOppFlags(s.oppFlags)
-        for (r, c) in newlyOpp where checkMeet(r, c) { meetWin(); break }
+        for (r, c) in newlyOpp where checkMeet(r, c) { meetPoint = (r, c); meetWin(); break }
     }
 
     /// 상대 깃발 집합을 통째로 맞춘다(안개 안에서만 렌더 → "근처" 신호).

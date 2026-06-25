@@ -13,6 +13,8 @@ struct TouchBoardView: View {
     /// 자동깃발 발동 대기 — 켜지면 보이는 숫자칸 탭이 onProbe로 간다(모델 좌표).
     var probeMode: Bool = false
     var onProbe: ((Int, Int) -> Void)? = nil
+    /// 복기 모드 — 게임이 끝난 뒤 안개를 모두 걷어 두 사람이 연 길과 만난 지점을 보여준다.
+    var reveal: Bool = false
 
     @State private var shakeAmount: CGFloat = 0
     @State private var didCenter = false
@@ -41,6 +43,23 @@ struct TouchBoardView: View {
                         TouchBlast(cell: cell)
                             .position(cellCenter(b.r, b.c))
                             .allowsHitTesting(false)
+                    }
+                    // 복기 모드: 두 사람이 처음 맞닿은 칸을 펄스 링으로 강조한다.
+                    if reveal, let m = game.meetPoint {
+                        MeetMarker(cell: cell)
+                            .position(cellCenter(m.0, m.1))
+                            .allowsHitTesting(false)
+                    }
+                }
+            }
+            // 복기 진입 시 만난 지점(없으면 내 시작점)으로 부드럽게 이동한다.
+            .onChange(of: reveal) { _, on in
+                guard on else { return }
+                let target = game.meetPoint ?? game.myStart
+                let idx = target.0 * game.size + target.1
+                for delay in [0.0, 0.2, 0.45, 0.8] {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                        withAnimation(.easeInOut(duration: 0.4)) { proxy.scrollTo(idx, anchor: .center) }
                     }
                 }
             }
@@ -77,8 +96,8 @@ struct TouchBoardView: View {
     @ViewBuilder
     private func cellView(_ r: Int, _ c: Int) -> some View {
         let d = game.grid[r][c]
-        let vis = game.isVisible(r, c)
-        let frontier = vis && !d.isRevealed && game.isFrontier(r, c)
+        let vis = reveal || game.isVisible(r, c)   // 복기 중엔 안개를 무시하고 전부 보인다
+        let frontier = vis && !reveal && !d.isRevealed && game.isFrontier(r, c)
         ZStack {
             RoundedRectangle(cornerRadius: 3)
                 .fill(vis ? fillColor(d) : fogColor)
@@ -191,6 +210,27 @@ struct TouchBoardView: View {
         case 6: return Theme.rgb(dark: (0.35, 0.85, 0.85), light: (0.05, 0.45, 0.50))
         case 7: return Theme.text
         default: return Theme.textSecondary
+        }
+    }
+}
+
+/// 복기 화면에서 "두 사람이 처음 만난 칸"을 가리키는 펄스 링 + 🤝.
+private struct MeetMarker: View {
+    let cell: CGFloat
+    @State private var pulse = false
+    private let accent = Color(red: 0.40, green: 0.70, blue: 0.55)
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .stroke(accent, lineWidth: 3)
+                .frame(width: cell * 2.3, height: cell * 2.3)
+                .scaleEffect(pulse ? 1.12 : 0.82)
+                .opacity(pulse ? 0.15 : 0.85)
+            Text("🤝").font(.system(size: cell * 0.85))
+        }
+        .onAppear {
+            withAnimation(.easeInOut(duration: 1.0).repeatForever(autoreverses: true)) { pulse = true }
         }
     }
 }

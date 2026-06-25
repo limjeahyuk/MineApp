@@ -288,14 +288,14 @@ struct StartView: View {
         HStack(spacing: 12) {
             iconButton(systemName: "book.fill", label: "가이드") { showTutorial = true }
             iconButton(systemName: "trophy.fill", label: "랭킹") { showRanking = true }
-            iconButton(systemName: "rosette", label: "업적") { showAchievements = true }
+            iconButton(systemName: "rosette", label: "업적", badge: store.dailyClaimableCount > 0) { showAchievements = true }
             iconButton(systemName: "person.fill", label: "내 정보") { showProfile = true }
             iconButton(systemName: "gearshape.fill", label: "설정") { showSettings = true }
         }
         .padding(.top, 4)
     }
 
-    private func iconButton(systemName: String, label: String, action: @escaping () -> Void) -> some View {
+    private func iconButton(systemName: String, label: String, badge: Bool = false, action: @escaping () -> Void) -> some View {
         Button {
             Haptics.tap()
             action()
@@ -306,6 +306,15 @@ struct StartView: View {
                     .foregroundColor(Theme.textSecondary)
                     .frame(width: 46, height: 46)
                     .background(Circle().fill(Theme.fill))
+                    .overlay(alignment: .topTrailing) {
+                        // 받을 수 있는 일일 보상이 있으면 빨간 점으로 알린다.
+                        if badge {
+                            Circle().fill(Color.red)
+                                .frame(width: 11, height: 11)
+                                .overlay(Circle().stroke(Theme.bg, lineWidth: 2))
+                                .offset(x: 1, y: -1)
+                        }
+                    }
                 Text(label)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundColor(Theme.textSecondary)

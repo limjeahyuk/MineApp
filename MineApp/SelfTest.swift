@@ -503,6 +503,25 @@ enum SelfTest {
         check(!Title.starterIDs.isEmpty, "스타터 칭호 존재")
         print("  · 전체 \(Title.all.count) (업적 \(Title.achievements.count) · 구매 \(Title.purchasables.count) · 히든 \(Title.all.filter { $0.hidden }.count))")
 
+        // ── 일일 도전과제 카탈로그 무결성(순수 데이터 — RankingStore 미접근이라 init 시점에도 안전) ──
+        print("\n[일일 도전과제]")
+        let dailyKinds = DailyChallenge.pool.map { $0.kind.rawValue }
+        check(Set(dailyKinds).count == dailyKinds.count, "일일 미션 kind 유일")
+        check(DailyChallenge.pool.count >= DailyChallenge.dailyCount, "풀 크기 ≥ 하루 노출 개수")
+        check(DailyChallenge.pool.allSatisfy { $0.goal > 0 && $0.reward > 0 }, "일일 미션 목표·보상 > 0")
+        check(DailyKind.allCases.allSatisfy { DailyChallenge.named($0) != nil }, "모든 kind가 풀에 존재(named 라운드트립)")
+        // 오늘의 선택: 정확히 dailyCount개 · 서로 다른 kind · 결정적(두 번 호출 동일)
+        let sampleDay = "2026-06-24"
+        let picked = DailyChallenge.forDay(sampleDay)
+        check(picked.count == DailyChallenge.dailyCount, "forDay: 정확히 \(DailyChallenge.dailyCount)개")
+        check(Set(picked.map { $0.kind }).count == picked.count, "forDay: 서로 다른 kind")
+        check(DailyChallenge.forDay(sampleDay).map { $0.id } == picked.map { $0.id }, "forDay: 같은 날짜면 결정적")
+        // 회전: 며칠치 중 적어도 두 가지 조합(매일 고정 아님)
+        let sampleDays = ["2026-06-24", "2026-06-25", "2026-06-26", "2026-06-27", "2026-06-28", "2026-06-29", "2026-06-30"]
+        let combos = Set(sampleDays.map { DailyChallenge.forDay($0).map { $0.kind.rawValue }.sorted().joined(separator: ",") })
+        check(combos.count >= 2, "forDay: 날짜에 따라 풀이 회전(전부 동일하지 않음)")
+        print("  · 풀 \(DailyChallenge.pool.count) · 하루 노출 \(DailyChallenge.dailyCount) · 예시일 보상 합 \(picked.reduce(0) { $0 + $1.reward })코인")
+
         print("\n──────────────────────────────")
         print("결과: \(pass) PASS / \(fail) FAIL")
         exit(fail == 0 ? 0 : 1)

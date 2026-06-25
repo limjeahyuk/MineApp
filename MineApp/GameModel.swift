@@ -702,6 +702,7 @@ final class GameModel: ObservableObject {
         }
         guard accounted == cell.adjacent else { return }
 
+        var detonated = false   // 지뢰 대결: 코드로 지뢰가 터졌나(터졌으면 이 숫자 주변 내 깃발을 정리)
         for (dr, dc) in offsets {
             let nr = r + dr, nc = c + dc
             guard inBounds(nr, nc) else { continue }
@@ -715,6 +716,7 @@ final class GameModel: ObservableObject {
                         coopGameOver()   // 합동: 일괄 오픈으로 지뢰를 건드려도 함께 패배
                         return
                     }
+                    detonated = true
                     continue                                 // 지뢰 대결: 죽지 않고 해소만
                 }
                 if rule == .speed {
@@ -723,12 +725,31 @@ final class GameModel: ObservableObject {
                     return
                 }
                 // 오프라인 지뢰 대결: −1 페널티만, 계속 진행
+                detonated = true
                 continue
             }
             floodReveal(from: nr, nc)
         }
+        // 지뢰 대결: 코드로 지뢰가 터졌다 = 이 숫자 주변에 내가 잘못 꽂은 깃발이 있다는 뜻 →
+        // 내 깃발만 떼어 다시 꽂게 한다(보물찾기 clearFlagsAround와 동일한 손맛).
+        if rule == .score, detonated { clearMyFlagsAround(r, c) }
         // 합동·솔로·스피드는 모든 안전 칸으로 승리(checkWin), 지뢰 대결만 모든 지뢰 차지로 종료(checkClaimEnd).
         if shared && rule == .score { checkClaimEnd() } else { checkWin() }
+    }
+
+    /// 지뢰 대결: 코드로 지뢰가 터지면 이 숫자 주변에 내가 잘못 꽂은 깃발이 있다는 뜻이다.
+    /// 내 깃발만(상대 깃발=상대 차지라 손대지 않는다) 모두 떼어 다시 꽂을 수 있게 하고, 뗀 깃발은 상대에게도 동기화한다.
+    /// 맞은 깃발까지 함께 떼어(어느 깃발이 맞았는지 새어 나가지 않게) 보물찾기와 동일하게 동작시킨다.
+    /// 오프라인 지뢰 대결은 깃발 소유자가 없으므로(nil) "상대 것이 아닌" 모든 깃발을 정리 대상으로 본다.
+    private func clearMyFlagsAround(_ r: Int, _ c: Int) {
+        for (dr, dc) in offsets {
+            let nr = r + dr, nc = c + dc
+            guard inBounds(nr, nc) else { continue }
+            guard grid[nr][nc].isFlagged, grid[nr][nc].flagOwner != .opponent else { continue }
+            grid[nr][nc].isFlagged = false
+            grid[nr][nc].flagOwner = nil
+            onPushFlag?(nr * cols + nc, false)
+        }
     }
 
     private func gameOver() {

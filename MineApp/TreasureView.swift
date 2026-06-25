@@ -10,6 +10,7 @@ struct TreasureView: View {
     @State private var probing = false     // 자동깃발 아이템 발동 대기
     @State private var converterActive = false   // 변환기 발동 후 3초간 활성(도크 강조용)
     @State private var wiredInventory = false   // 자동깃발 인벤토리 배선 1회만
+    @State private var reviewing = false   // 승리창 대신 보드로 클리어 경로를 복기 중
 
     private let gold = Color(red: 0.95, green: 0.78, blue: 0.30)
 
@@ -20,8 +21,8 @@ struct TreasureView: View {
                 topBar
                 hint
                 TreasureBoardView(game: game, flagMode: flagMode,
-                                  probeMode: probing, onProbe: handleProbe)
-                bottomBar
+                                  probeMode: probing, onProbe: handleProbe, reviewing: reviewing)
+                if !reviewing { bottomBar }   // 복기 중엔 하단 바를 숨겨 reviewBar와 겹치지 않게
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
@@ -42,10 +43,12 @@ struct TreasureView: View {
             // 변환기 발동 카운트다운 배너 — 보드 위에 잠깐(입력은 통과).
             ConverterCountdownBanner(active: converterActive)
 
-            if game.won { winOverlay }
+            if game.won && !reviewing { winOverlay }
+            if game.won && reviewing { reviewBar }
         }
         .onChange(of: game.state) { _, s in
             if s != .playing { probing = false }   // 게임 끝/리셋 → 발동 대기 해제
+            if s == .playing { reviewing = false } // 새 판 시작 → 복기 해제
         }
         .onAppear {
             guard !wiredInventory else { return }
@@ -178,6 +181,19 @@ struct TreasureView: View {
                 Text("\(timeLabel(game.elapsed)) · 지뢰 \(game.minesHit)번 밟음")
                     .font(.system(size: 14, weight: .medium))
                     .foregroundColor(Color(white: 0.7))
+                // 클리어한 보드를 다시 펼쳐 어떤 길로 보물까지 갔는지 본다.
+                Button {
+                    Haptics.tap(); withAnimation { reviewing = true }
+                } label: {
+                    Label("보드 보기", systemImage: "map.fill")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundColor(gold)
+                        .frame(maxWidth: .infinity).frame(height: 44)
+                        .background(RoundedRectangle(cornerRadius: 12)
+                            .stroke(gold.opacity(0.6), lineWidth: 1.5))
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 2)
                 HStack(spacing: 10) {
                     Button {
                         Haptics.tap(); game.newGame()
@@ -202,6 +218,27 @@ struct TreasureView: View {
             }
             .padding(28)
             .background(RoundedRectangle(cornerRadius: 22).fill(Theme.surface))
+        }
+    }
+
+    // MARK: 복기 바
+
+    /// 복기 중 화면 하단에 떠서 승리창으로 돌아가는 버튼.
+    private var reviewBar: some View {
+        VStack {
+            Spacer()
+            Button {
+                withAnimation { reviewing = false }
+            } label: {
+                Label("결과 보기", systemImage: "rosette")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.black)
+                    .padding(.horizontal, 22).padding(.vertical, 13)
+                    .background(Capsule().fill(gold))
+                    .shadow(color: .black.opacity(0.25), radius: 8, y: 3)
+            }
+            .buttonStyle(.plain)
+            .padding(.bottom, 24)
         }
     }
 

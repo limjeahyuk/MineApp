@@ -10,6 +10,7 @@ struct TouchMultiplayerView: View {
     @State private var flagMode = true   // 기본 깃발 모드 — 탭=깃발, 길게=칸 열기
     @State private var probing = false   // 자동깃발 아이템 발동 대기
     @State private var converterActive = false   // 변환기 발동 후 3초간 활성(도크 강조용)
+    @State private var reviewing = false   // 결과창 대신 안개 걷힌 보드로 "어떻게 만났는지" 복기 중
     let entry: TouchEntry
     let onClose: () -> Void
 
@@ -55,8 +56,11 @@ struct TouchMultiplayerView: View {
 
             // 변환기 발동 카운트다운 배너 — 보드 위에 잠깐(입력은 통과).
             ConverterCountdownBanner(active: converterActive)
-            if vm.flow == .finished, let result = vm.result {
+            if vm.flow == .finished, let result = vm.result, !reviewing {
                 resultOverlay(result).transition(.opacity)
+            }
+            if vm.flow == .finished, reviewing {
+                reviewBar.transition(.opacity)
             }
             if vm.flow == .racing, vm.game.stunned {
                 stunBanner.transition(.move(edge: .top).combined(with: .opacity))
@@ -66,7 +70,10 @@ struct TouchMultiplayerView: View {
         .onAppear { vm.start(entry) }
         .onDisappear { vm.leave() }
         // 레이스가 아니거나 지뢰로 멈춘 동안엔 발동 대기를 해제한다.
-        .onChange(of: vm.flow) { _, flow in if flow != .racing { probing = false } }
+        .onChange(of: vm.flow) { _, flow in
+            if flow != .racing { probing = false }
+            if flow == .racing { reviewing = false }   // 재대결로 다시 시작 → 복기 해제
+        }
         .onChange(of: vm.game.stunned) { _, stunned in if stunned { probing = false } }
     }
 
@@ -212,7 +219,7 @@ struct TouchMultiplayerView: View {
         VStack(spacing: 10) {
             raceTopBar
             TouchBoardView(game: vm.game, flagMode: flagMode, pings: vm.pings,
-                           probeMode: probing, onProbe: handleProbe)
+                           probeMode: probing, onProbe: handleProbe, reveal: reviewing)
         }
         .padding(.horizontal, 12)
         .padding(.top, 8)
@@ -291,6 +298,22 @@ struct TouchMultiplayerView: View {
 
                 if result == .win { recordBlock }
 
+                // 만남(승리)일 때만 — 안개 걷힌 보드에서 "어떻게 만났는지" 다시 본다.
+                if result == .win {
+                    Button {
+                        withAnimation { reviewing = true }
+                    } label: {
+                        Label("보드 보기", systemImage: "map.fill")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundColor(accent)
+                            .frame(maxWidth: .infinity).frame(height: 46)
+                            .background(RoundedRectangle(cornerRadius: 12)
+                                .stroke(accent.opacity(0.6), lineWidth: 1.5))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 6)
+                }
+
                 Button {
                     vm.rematch()
                 } label: {
@@ -301,7 +324,7 @@ struct TouchMultiplayerView: View {
                         .background(RoundedRectangle(cornerRadius: 12).fill(accent))
                 }
                 .buttonStyle(.plain)
-                .padding(.top, 6)
+                .padding(.top, result == .win ? 0 : 6)
 
                 Button("나가기", action: onClose)
                     .font(.system(size: 14, weight: .medium))
@@ -314,6 +337,25 @@ struct TouchMultiplayerView: View {
                     .overlay(RoundedRectangle(cornerRadius: 20).stroke(Theme.fillElevated, lineWidth: 1))
             )
             .padding(36)
+        }
+    }
+
+    /// 복기 중 화면 하단에 떠서 결과창으로 돌아가는 버튼.
+    private var reviewBar: some View {
+        VStack {
+            Spacer()
+            Button {
+                withAnimation { reviewing = false }
+            } label: {
+                Label("결과 보기", systemImage: "rosette")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 22).padding(.vertical, 13)
+                    .background(Capsule().fill(accent))
+                    .shadow(color: .black.opacity(0.25), radius: 8, y: 3)
+            }
+            .buttonStyle(.plain)
+            .padding(.bottom, 34)
         }
     }
 

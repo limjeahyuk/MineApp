@@ -92,6 +92,14 @@ final class RankingStore: ObservableObject {
     /// 현재 진행 중인 연승(파생값) — bestWinStreak 계산용. 저장하지만 클라우드 백업은 안 한다.
     private var currentWinStreak: Int = 0
 
+    // 일일 도전과제(데일리) — 기기·하루 단위라 클라우드 백업하지 않는다(받은 코인은 잔액으로만 백업된다).
+    /// 오늘 날짜 키("yyyy-MM-dd"). 바뀌면 진행/수령을 리셋한다(광고 시청 리셋과 같은 방식).
+    private var dailyDay = ""
+    /// 오늘 미션 진행값(kind.rawValue → 누적). 오늘 뽑힌 미션의 kind만 쌓는다.
+    @Published private(set) var dailyProgress: [String: Int] = [:]
+    /// 오늘 보상을 받은 미션 kind 집합(중복 수령 방지).
+    @Published private(set) var dailyClaimed: Set<String> = []
+
     /// 갓 해금한 칭호(축하 배너용). RootView가 관찰해 잠깐 띄우고 nil로 되돌린다.
     @Published var pendingUnlockToast: Title? = nil
 
@@ -156,6 +164,9 @@ final class RankingStore: ObservableObject {
         static let bestWinStreak    = "stats.bestWinStreak"
         static let currentWinStreak = "stats.currentWinStreak"
         static let touchClears      = "stats.touchClears"
+        static let dailyDay         = "daily.day"        // 일일 도전과제 오늘 날짜 키(바뀌면 진행/수령 리셋)
+        static let dailyProgress    = "daily.progress"   // [kind.rawValue: 오늘 진행값]
+        static let dailyClaimed     = "daily.claimed"    // 오늘 수령 완료한 kind 목록
     }
 
     private init() {
@@ -219,6 +230,11 @@ final class RankingStore: ObservableObject {
         adsWatchedToday = defaults.integer(forKey: Keys.adsWatchedToday)
         adRewardDay     = defaults.string(forKey: Keys.adRewardDay) ?? ""
         rollOverAdDayIfNeeded()   // 마지막 시청 이후 날짜가 지났으면 오늘 횟수를 리셋
+        // 일일 도전과제: 저장값 로드 후 날짜가 지났으면 진행/수령을 리셋한다.
+        dailyDay      = defaults.string(forKey: Keys.dailyDay) ?? ""
+        dailyProgress = (defaults.dictionary(forKey: Keys.dailyProgress) as? [String: Int]) ?? [:]
+        dailyClaimed  = Set(defaults.stringArray(forKey: Keys.dailyClaimed) ?? [])
+        rollOverDailyIfNeeded()
         // 기존 통계로 이미 충족된 업적을 조용히 해금(배너 없이) — 신규 도입/기존 유저 마이그레이션.
         refreshAchievements(announce: false)
     }
@@ -246,6 +262,7 @@ final class RankingStore: ObservableObject {
                 defaults.set(bestWinStreak, forKey: Keys.bestWinStreak)
             }
             defaults.set(currentWinStreak, forKey: Keys.currentWinStreak)
+            bumpDaily(.raceWins)
         case .lose:
             raceLosses += 1; defaults.set(raceLosses, forKey: Keys.losses)
             currentWinStreak = 0; defaults.set(0, forKey: Keys.currentWinStreak)
@@ -280,8 +297,8 @@ final class RankingStore: ObservableObject {
         return true
     }
 
-    /// 상점 진입 등에서 호출 — 날짜가 바뀌었으면 오늘 광고 시청 횟수를 리셋한다.
-    func refreshDailyRewards() { rollOverAdDayIfNeeded() }
+    /// 상점/업적 진입 등에서 호출 — 날짜가 바뀌었으면 오늘 광고 시청 횟수와 일일 도전과제를 리셋한다.
+    func refreshDailyRewards() { rollOverAdDayIfNeeded(); rollOverDailyIfNeeded() }
 
     /// 보상형 광고 1회 시청 완료 처리 — 한도가 남아 있으면 코인을 주고 시청 횟수를 올린다.
     /// 한도 초과면 nil(보상 없음). 성공하면 지급한 코인 수를 돌려준다.
@@ -320,6 +337,7 @@ final class RankingStore: ObservableObject {
         addCoins(Self.goldenMineReward)
         goldenMinesFound += 1
         defaults.set(goldenMinesFound, forKey: Keys.goldenMinesFound)
+        bumpDaily(.golden)
         refreshAchievements()
     }
 
@@ -339,6 +357,7 @@ final class RankingStore: ObservableObject {
         grant(item)
         gachaDraws += 1
         defaults.set(gachaDraws, forKey: Keys.gachaDraws)
+        bumpDaily(.draws)
         refreshAchievements()
         backupIfLinked()
         return item
@@ -361,6 +380,7 @@ final class RankingStore: ObservableObject {
         }
         gachaDraws += 3
         defaults.set(gachaDraws, forKey: Keys.gachaDraws)
+        bumpDaily(.draws, by: 3)
         refreshAchievements()
         backupIfLinked()
         return TripleDrawResult(reels: reels, jackpot: jackpot)
@@ -546,6 +566,60 @@ final class RankingStore: ObservableObject {
         return newly
     }
 
+    // MARK: - 일일 도전과제(데일리)
+
+    /// 오늘 뽑힌 일일 도전과제(결정적, 읽기 전용 — 뷰 body에서 호출해도 안전).
+    /// 날짜 롤오버는 진입 시 `refreshDailyRewards()`와 이벤트(`bumpDaily`/`claimDaily`)가 담당한다.
+    func todaysChallenges() -> [DailyChallenge] {
+        DailyChallenge.forDay(Self.todayKey())
+    }
+
+    /// 일일 미션의 표시 상태 — (현재값, 목표값, 달성여부, 수령여부).
+    func dailyState(_ kind: DailyKind) -> (current: Int, target: Int, done: Bool, claimed: Bool) {
+        let target = DailyChallenge.named(kind)?.goal ?? 0
+        let current = min(dailyProgress[kind.rawValue] ?? 0, target)
+        return (current, target, target > 0 && current >= target, dailyClaimed.contains(kind.rawValue))
+    }
+
+    /// 받을 수 있는(달성했고 아직 미수령) 일일 보상 개수 — 진입 버튼 배지/헤더용.
+    var dailyClaimableCount: Int {
+        todaysChallenges().filter { let s = dailyState($0.kind); return s.done && !s.claimed }.count
+    }
+
+    /// 일일 미션 진행도를 올린다 — 오늘 뽑힌 미션에 그 kind가 있을 때만 누적·저장한다(없으면 무시).
+    /// 통계가 바뀌는 게임 이벤트(클리어·대전 승·황금지뢰·뽑기·협동)에서 호출한다.
+    private func bumpDaily(_ kind: DailyKind, by amount: Int = 1) {
+        rollOverDailyIfNeeded()
+        guard amount > 0,
+              DailyChallenge.forDay(Self.todayKey()).contains(where: { $0.kind == kind }) else { return }
+        dailyProgress[kind.rawValue, default: 0] += amount
+        defaults.set(dailyProgress, forKey: Keys.dailyProgress)
+    }
+
+    /// 일일 미션 보상 수령 — 달성했고 미수령이면 코인을 주고 수령 처리한다. 받은 코인을 돌려준다(불가면 nil).
+    @discardableResult
+    func claimDaily(_ kind: DailyKind) -> Int? {
+        rollOverDailyIfNeeded()
+        let s = dailyState(kind)
+        guard s.done, !s.claimed, let reward = DailyChallenge.named(kind)?.reward else { return nil }
+        dailyClaimed.insert(kind.rawValue)
+        defaults.set(Array(dailyClaimed), forKey: Keys.dailyClaimed)
+        addCoins(reward)   // 저장 + (연동 시) 클라우드 백업은 addCoins가 처리
+        return reward
+    }
+
+    /// 날짜("yyyy-MM-dd")가 바뀌었으면 오늘 진행/수령을 비운다(미션도 새로 뽑힌다).
+    private func rollOverDailyIfNeeded() {
+        let today = Self.todayKey()
+        guard dailyDay != today else { return }
+        dailyDay = today
+        dailyProgress = [:]
+        dailyClaimed = []
+        defaults.set(dailyDay, forKey: Keys.dailyDay)
+        defaults.set(dailyProgress, forKey: Keys.dailyProgress)
+        defaults.set(Array(dailyClaimed), forKey: Keys.dailyClaimed)
+    }
+
     /// 날짜("yyyy-MM-dd")가 바뀌었으면 오늘 시청 횟수를 0으로 리셋한다.
     private func rollOverAdDayIfNeeded() {
         let today = Self.todayKey()
@@ -598,6 +672,7 @@ final class RankingStore: ObservableObject {
         persist()
         backupIfLinked()
         if isBest { online.submitBest(entry) }   // 신기록만 온라인 반영(쓰기 절약 + 1인 1행 유지)
+        bumpDaily(.clears)
         refreshAchievements()
         return isBest
     }
@@ -609,6 +684,7 @@ final class RankingStore: ObservableObject {
         guard timeSec > 0 else { return false }
         touchClears += 1                                  // 성공할 때마다(신기록 여부와 무관) 누적
         defaults.set(touchClears, forKey: Keys.touchClears)
+        bumpDaily(.touch)
         let isBest = touchBest == nil || timeSec < touchBest!
         if isBest {
             touchBest = timeSec
@@ -860,6 +936,10 @@ final class RankingStore: ObservableObject {
         bestWinStreak = 0;    defaults.set(0, forKey: Keys.bestWinStreak)
         currentWinStreak = 0; defaults.set(0, forKey: Keys.currentWinStreak)
         touchClears = 0;      defaults.set(0, forKey: Keys.touchClears)
+
+        // 일일 도전과제: 오늘치를 비우고 새로 시작(dailyDay를 비우면 rollOver가 진행/수령을 리셋·저장)
+        dailyDay = ""
+        rollOverDailyIfNeeded()
 
         // 광고/동기화 상태
         adsWatchedToday = 0
