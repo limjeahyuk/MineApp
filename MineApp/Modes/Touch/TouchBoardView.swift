@@ -5,6 +5,26 @@ import SwiftUI
 /// 상대가 연 칸/깃발이 내 안개 안에 들어오면 보여서 "근처에 누가 왔다"를 알아챌 수 있다.
 ///
 /// 시작점이 랜덤이라 보물찾기처럼 뒤집지 않고, 처음에 내 시작점이 화면 중앙에 오도록 스크롤한다.
+/// 보드를 감싼 실제 UIScrollView를 찾아 넘겨준다.
+/// scrollTo는 2축 LazyVGrid에서 시작 셀이 아직 생성 전이면 빗나가므로, 셀 크기가 고정인 점을 이용해
+/// contentOffset을 직접 계산·설정한다(LazyVGrid는 contentSize를 레이아웃 직후 정확히 보고하므로 결정적).
+private struct ScrollViewFinder: UIViewRepresentable {
+    let onFound: (UIScrollView) -> Void
+    func makeUIView(context: Context) -> UIView {
+        let v = UIView(frame: .zero)
+        v.isUserInteractionEnabled = false
+        DispatchQueue.main.async { [weak v] in
+            var s = v?.superview
+            while let cur = s {
+                if let sv = cur as? UIScrollView { onFound(sv); break }
+                s = cur.superview
+            }
+        }
+        return v
+    }
+    func updateUIView(_ uiView: UIView, context: Context) {}
+}
+
 struct TouchBoardView: View {
     @ObservedObject var game: TouchModel
     let flagMode: Bool
@@ -17,7 +37,8 @@ struct TouchBoardView: View {
     var reveal: Bool = false
 
     @State private var shakeAmount: CGFloat = 0
-    @State private var didCenter = false
+    @State private var scroller: UIScrollView?   // 보드를 감싼 실제 스크롤뷰(파인더가 채움)
+    @State private var didCenter = false         // 시작점을 중앙에 한 번 맞췄으면 true → 이후 사용자 스크롤 존중
 
     private let cell: CGFloat = 30
     private let gold = Color(red: 0.95, green: 0.78, blue: 0.30)
@@ -29,55 +50,41 @@ struct TouchBoardView: View {
     }
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView([.horizontal, .vertical], showsIndicators: true) {
-                LazyVGrid(columns: columns, spacing: 1) {
-                    ForEach(0..<(game.size * game.size), id: \.self) { idx in
-                        cellView(idx / game.size, idx % game.size).id(idx)
-                    }
-                }
-                .padding(3)
-                // 폭발 효과 — 보드 콘텐츠 위에 올려 스크롤과 함께 움직이게 한다.
-                .overlay(alignment: .topLeading) {
-                    ForEach(game.blasts) { b in
-                        TouchBlast(cell: cell)
-                            .position(cellCenter(b.r, b.c))
-                            .allowsHitTesting(false)
-                    }
-                    // 복기 모드: 두 사람이 처음 맞닿은 칸을 펄스 링으로 강조한다.
-                    if reveal, let m = game.meetPoint {
-                        MeetMarker(cell: cell)
-                            .position(cellCenter(m.0, m.1))
-                            .allowsHitTesting(false)
-                    }
+        ScrollView([.horizontal, .vertical], showsIndicators: true) {
+            LazyVGrid(columns: columns, spacing: 1) {
+                ForEach(0..<(game.size * game.size), id: \.self) { idx in
+                    cellView(idx / game.size, idx % game.size).id(idx)
                 }
             }
-            // 복기 진입 시 만난 지점(없으면 내 시작점)으로 부드럽게 이동한다.
-            .onChange(of: reveal) { _, on in
-                guard on else { return }
-                let target = game.meetPoint ?? game.myStart
-                let idx = target.0 * game.size + target.1
-                for delay in [0.0, 0.2, 0.45, 0.8] {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                        withAnimation(.easeInOut(duration: 0.4)) { proxy.scrollTo(idx, anchor: .center) }
-                    }
+            .padding(3)
+            // 보드를 감싼 UIScrollView를 찾아 둔다(찾으면 시작점 중앙 정렬 시도).
+            .background(ScrollViewFinder { sv in
+                guard scroller !== sv else { return }
+                scroller = sv
+                centerStart()
+            })
+            // 폭발 효과 — 보드 콘텐츠 위에 올려 스크롤과 함께 움직이게 한다.
+            .overlay(alignment: .topLeading) {
+                ForEach(game.blasts) { b in
+                    TouchBlast(cell: cell)
+                        .position(cellCenter(b.r, b.c))
+                        .allowsHitTesting(false)
                 }
-            }
-            .onAppear {
-                // 내 시작점(열려 있는 곳)이 화면 중앙에 오도록 스크롤한다.
-                // 80×80 LazyVGrid는 첫 레이아웃 직후 먼 셀로의 scrollTo가 한 번에 안 먹을 수 있어
-                // (특히 시작점이 우/하단이면 게으른 셀이 아직 생성 전이라 한 번엔 못 간다),
-                // 레이아웃이 자리잡을 때까지 좀 더 길게 여러 번 재시도한다(이미 맞으면 무동작).
-                guard !didCenter else { return }
-                didCenter = true
-                let idx = game.myStart.0 * game.size + game.myStart.1
-                for delay in [0.0, 0.15, 0.35, 0.6, 0.9, 1.3, 1.8] {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                        proxy.scrollTo(idx, anchor: .center)
-                    }
+                // 복기 모드: 두 사람이 처음 맞닿은 칸을 펄스 링으로 강조한다.
+                if reveal, let m = game.meetPoint {
+                    MeetMarker(cell: cell)
+                        .position(cellCenter(m.0, m.1))
+                        .allowsHitTesting(false)
                 }
             }
         }
+        // 복기 진입 시 만난 지점(없으면 내 시작점)으로 이동한다.
+        .onChange(of: reveal) { _, on in
+            guard on else { return }
+            let t = game.meetPoint ?? game.myStart
+            centerCamera(t.0, t.1, animated: true)
+        }
+        .onAppear { centerStart() }
         .background(RoundedRectangle(cornerRadius: 12).fill(Theme.boardFrame))
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .overlay(alignment: .top) { pingBanner }
@@ -91,6 +98,38 @@ struct TouchBoardView: View {
         let step = cell + 1
         return CGPoint(x: 3 + CGFloat(c) * step + cell / 2,
                        y: 3 + CGFloat(r) * step + cell / 2)
+    }
+
+    // MARK: 카메라 (시작점/만난지점 중앙 정렬)
+
+    /// 내 시작점(열린 칸)을 화면 정중앙으로. 스크롤뷰·레이아웃이 준비될 때까지 잠깐 재시도하고,
+    /// 한 번 맞추면(didCenter) 멈춰서 이후 사용자의 자유 스크롤을 방해하지 않는다.
+    private func centerStart(_ tries: Int = 0) {
+        guard !didCenter else { return }
+        guard let sv = scroller, sv.bounds.width > 0, sv.contentSize.width > 0 else {
+            if tries < 40 {   // 최대 ~4초까지 준비 대기
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { centerStart(tries + 1) }
+            }
+            return
+        }
+        centerCamera(game.myStart.0, game.myStart.1, animated: false)
+        didCenter = true
+    }
+
+    /// (r,c) 셀의 중심이 보이는 영역의 정중앙에 오도록 contentOffset을 직접 설정한다.
+    private func centerCamera(_ r: Int, _ c: Int, animated: Bool) {
+        guard let sv = scroller, sv.bounds.width > 0, sv.contentSize.width > 0 else { return }
+        let p = cellCenter(r, c)                       // 콘텐츠 좌표계의 셀 중심
+        let inset = sv.adjustedContentInset
+        let visW = sv.bounds.width - inset.left - inset.right
+        let visH = sv.bounds.height - inset.top - inset.bottom
+        var x = p.x - inset.left - visW / 2
+        var y = p.y - inset.top - visH / 2
+        let maxX = max(-inset.left, sv.contentSize.width + inset.right - sv.bounds.width)
+        let maxY = max(-inset.top,  sv.contentSize.height + inset.bottom - sv.bounds.height)
+        x = min(max(x, -inset.left), maxX)
+        y = min(max(y, -inset.top),  maxY)
+        sv.setContentOffset(CGPoint(x: x, y: y), animated: animated)
     }
 
     @ViewBuilder
