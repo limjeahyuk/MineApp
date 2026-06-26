@@ -58,6 +58,8 @@ struct RootView: View {
     @ObservedObject private var deepLink = DeepLinkRouter.shared
     /// 칭호 해금 축하 배너를 띄우려고 관찰한다(통계가 바뀌면 RankingStore가 pendingUnlockToast를 채운다).
     @ObservedObject private var ranking = RankingStore.shared
+    /// 시작 시 한 번 뜨는 공지 팝업을 띄우려고 관찰한다.
+    @ObservedObject private var notices = NoticeStore.shared
 
     var body: some View {
         ZStack {
@@ -76,10 +78,29 @@ struct RootView: View {
         // 어디서든 새 칭호를 얻으면 상단에 잠깐 축하 배너를 띄운다.
         .overlay(alignment: .top) { unlockBanner }
         .animation(.spring(response: 0.4, dampingFraction: 0.85), value: ranking.pendingUnlockToast?.id)
+        // 홈에서만 시작 공지 팝업을 띄운다(게임 중에는 가린다).
+        .overlay { noticePopupOverlay }
+        .animation(.easeInOut(duration: 0.2), value: notices.popup)
         // 콜드 런치: onOpenURL이 화면보다 먼저 도착해 보관해 둔 입장 요청을 소비한다.
         .onAppear(perform: consumePendingDeepLink)
+        // 시작 시 한 번 공지를 불러와 팝업 후보를 고른다.
+        .task { await notices.loadOnLaunch() }
         // 웜 런치(앱 실행 중 링크 탭): 새 입장 요청이 들어오면 소비한다.
         .onChange(of: deepLink.pendingLaunch?.id) { _, _ in consumePendingDeepLink() }
+    }
+
+    /// 시작 공지 팝업 — 홈 화면(launch == nil)일 때만 띄운다.
+    @ViewBuilder
+    private var noticePopupOverlay: some View {
+        if launch == nil, let popup = notices.popup {
+            NoticePopupView(
+                notice: popup,
+                onDismiss: { notices.dismissPopup() },
+                onDontShowToday: { notices.dismissForToday(popup) }
+            )
+            .transition(.opacity)
+            .zIndex(10)
+        }
     }
 
     /// 갓 해금한 칭호 축하 배너 — 잠깐 떴다 자동으로 사라진다.
@@ -162,9 +183,13 @@ struct StartView: View {
     @State private var shopInitialTab: ShopView.Tab = .coins
     /// 업적/칭호 시트 표시 여부
     @State private var showAchievements = false
+    /// 공지사항 목록 시트 표시 여부
+    @State private var showNotices = false
 
     /// 코인 잔액을 상단 칩에 실시간으로 보여주려고 관찰한다.
     @ObservedObject private var store = RankingStore.shared
+    /// 공지 종(bell)의 안 읽음 점을 띄우려고 관찰한다.
+    @ObservedObject private var notices = NoticeStore.shared
 
     private let appBackground = Theme.bg
     private let contentMaxWidth: CGFloat = 460
@@ -218,6 +243,9 @@ struct StartView: View {
         }
         .sheet(isPresented: $showAchievements) {
             AchievementsView(onClose: { showAchievements = false })
+        }
+        .sheet(isPresented: $showNotices) {
+            NoticeListView(onClose: { showNotices = false })
         }
         .sheet(isPresented: $showTutorial) {
             TutorialView(onClose: { showTutorial = false })
@@ -326,9 +354,33 @@ struct StartView: View {
 
     // MARK: 상단 바 — 코인 잔액 / 상점
 
-    /// 화면 맨 위 오른쪽에 떠 있는 코인 칩. 누르면 상점 시트가 열린다.
+    /// 공지 종 — 누르면 공지 목록이 열린다. 안 읽은 공지가 있으면 빨간 점이 뜬다.
+    private var bellButton: some View {
+        Button {
+            Haptics.tap()
+            showNotices = true
+        } label: {
+            Image(systemName: "bell.fill")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundColor(Theme.text)
+                .frame(width: 34, height: 34)
+                .background(Circle().fill(Theme.fill))
+                .overlay(alignment: .topTrailing) {
+                    if notices.hasUnread {
+                        Circle().fill(Color.red)
+                            .frame(width: 9, height: 9)
+                            .overlay(Circle().stroke(Theme.bg, lineWidth: 1.5))
+                            .offset(x: 1, y: -1)
+                    }
+                }
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// 화면 맨 위 — 왼쪽 공지 종, 오른쪽 코인 칩.
     private var topBar: some View {
         HStack {
+            bellButton
             Spacer()
             Button {
                 Haptics.tap()
@@ -539,27 +591,30 @@ private struct ProfileView: View {
                     .font(.system(size: 32, weight: .semibold))
                     .foregroundColor(Theme.text)
             }
-            Button {
-                draftName = store.nickname
-                editingName = true
-            } label: {
-                HStack(spacing: 6) {
-                    Text(store.nickname)
-                        .font(.system(size: 20, weight: .bold))
-                        .foregroundColor(Theme.text)
-                    Image(systemName: "pencil")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(Theme.textSecondary)
+            // 닉네임 + 바로 밑에 장착 칭호 배지를 한 덩어리로 묶어 깔끔하게.
+            VStack(spacing: 7) {
+                Button {
+                    draftName = store.nickname
+                    editingName = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(store.nickname)
+                            .font(.system(size: 20, weight: .bold))
+                            .foregroundColor(Theme.text)
+                        Image(systemName: "pencil")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(Theme.textSecondary)
+                    }
                 }
-            }
-            .buttonStyle(.plain)
-            // 장착 칭호 — 닉네임 밑 배지(없으면 안내). 변경은 업적 탭에서.
-            if store.equippedTitleName.isEmpty {
-                Text("칭호 미착용 · 업적 탭에서 칭호를 얻어 보세요")
-                    .font(.system(size: 11))
-                    .foregroundColor(Theme.textTertiary)
-            } else {
-                TitleBadgeView(name: store.equippedTitleName, size: 11)
+                .buttonStyle(.plain)
+                // 장착 칭호 — 닉네임 밑 배지(없으면 안내). 변경은 업적 탭에서.
+                if store.equippedTitleName.isEmpty {
+                    Text("칭호 미착용 · 업적 탭에서 칭호를 얻어 보세요")
+                        .font(.system(size: 11))
+                        .foregroundColor(Theme.textTertiary)
+                } else {
+                    TitleBadgeView(name: store.equippedTitleName, size: 12)
+                }
             }
             Text("닉네임을 눌러 변경할 수 있어요")
                 .font(.system(size: 12))

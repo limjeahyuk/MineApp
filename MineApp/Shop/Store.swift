@@ -108,6 +108,7 @@ final class IAPStore: ObservableObject {
         guard !processed.contains(key) else { return 0 }   // 이미 지급함
         let coins = Self.coins(for: transaction.productID)
         if coins > 0 { RankingStore.shared.addCoins(coins) }
+        RankingStore.shared.recordIAPPurchase()   // 후원 칭호(첫 결제) 평가용 — 새 트랜잭션당 1회
         processed.insert(key)
         UserDefaults.standard.set(Array(processed), forKey: processedKey)
         return coins

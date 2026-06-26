@@ -7,18 +7,18 @@
 
 ## 1. 이번에 완료한 것 (이미 커밋됨)
 
-- **시작 페이지 추가** — `MineApp/StartView.swift`
+- **시작 페이지 추가** — `MineApp/Home/StartView.swift`
   - `RootView`: 시작 화면 ↔ 게임/멀티 화면 전환 (`GameLaunch` enum으로 분기)
   - `StartView`: "지뢰 찾기" 타이틀 + 초급/중급/고급/최고급 카드(탭하면 혼자 시작)
   - "함께하기" 영역: **멀티플레이 레이스** / **판 코드 대전** 버튼 → 누르면 난이도 선택 시트 → 시작
   - `DifficultyPicker`: 멀티/대전 시작 전 난이도 선택 시트
-- **게임 내부 탭 제거** — `MineApp/ContentView.swift`
+- **게임 내부 탭 제거** — `MineApp/Game/ContentView.swift`
   - 혼자/대전 모드 피커, 난이도 피커(세그먼트), 인게임 멀티 버튼 모두 제거
   - 좌상단 **홈 버튼**(`goHome`) 추가, `initialDifficulty` / `initialMode` 파라미터로 시작
   - 대전 모드일 때만 판 코드 패널 표시 (`showVersusPanel`)
 - **모델/공용 헬퍼**
   - `GameModel.startSolo(difficulty:)`, `GameModel.startVersus(difficulty:)` — 홈에서 난이도 골라 시작
-  - `setAppOrientation(_:)` (`MineApp/MineAppApp.swift`) — 혼자·대전·멀티 공용 화면 방향 헬퍼
+  - `setAppOrientation(_:)` (`MineApp/App/MineAppApp.swift`) — 혼자·대전·멀티 공용 화면 방향 헬퍼
 - 검증: iOS 시뮬레이터 빌드 성공, 셀프테스트 102 PASS / 0 FAIL, 홈 화면 렌더 확인
 
 ---
@@ -54,13 +54,13 @@
    - Firestore 데이터베이스 생성(개발 중 테스트 모드)
    - ※ 계정/콘솔 작업은 사용자만 가능. 이후 코드 조정은 함께.
 
-2. **"방 코드" 매칭 추가 (코드 작업)** — `MineApp/FirebaseMatchService.swift`
+2. **"방 코드" 매칭 추가 (코드 작업)** — `MineApp/Multiplayer/FirebaseMatchService.swift`
    - 현재는 *대기열 자동 매칭*(같은 난이도면 아무나). 이를 **방 코드 기반**으로 확장:
      - **방 만들기**: 6자리 등 방 코드 생성 → `matches` 문서에 `roomCode` 필드 + `status=waiting` 저장, 호스트는 코드를 화면에 표시
      - **방 참가**: 입력한 코드로 `whereField("roomCode", ==:)` 조회 → 트랜잭션으로 점유 → `status=active`
    - `MatchService` 프로토콜에 `createRoom(difficulty:) -> code` / `joinRoom(code:) -> MatchInfo` 같은 메서드 추가(또는 `find` 분기). `MockMatchService`에도 더미 구현 필요(오프라인 빌드 유지용).
 
-3. **UI 연결** — `MineApp/StartView.swift`, `MineApp/MultiplayerView.swift`
+3. **UI 연결** — `MineApp/Home/StartView.swift`, `MineApp/Multiplayer/MultiplayerView.swift`
    - 홈의 "판 코드 대전"(또는 새 "친구 대전") → 난이도 선택 후 **[방 만들기] / [코드로 참가]** 선택
    - 방 만들기: 코드 표시 + "상대 대기 중…" → 입장 시 레이스 시작
    - 코드로 참가: 코드 입력 → 매칭되면 레이스 시작
@@ -74,12 +74,12 @@
 
 ## 4. 관련 파일 지도
 
-- `MineApp/Multiplayer.swift` — `MatchService` 프로토콜, `MockMatchService`(오프라인 봇), 공유 타입(`MatchInfo` 등)
-- `MineApp/FirebaseMatchService.swift` — 온라인 매칭(현재 *대기열* 방식 → **방 코드로 확장 대상**)
-- `MineApp/RaceViewModel.swift` — 레이스 진행/승패 판정
-- `MineApp/MultiplayerView.swift` — 레이스 UI (검색→레이스→결과)
-- `MineApp/StartView.swift` — 홈/진입(멀티·대전 버튼, 난이도 시트)
-- `MineApp/ContentView.swift` — 혼자/오프라인 판 코드 대전 게임 화면
+- `MineApp/Multiplayer/Multiplayer.swift` — `MatchService` 프로토콜, `MockMatchService`(오프라인 봇), 공유 타입(`MatchInfo` 등)
+- `MineApp/Multiplayer/FirebaseMatchService.swift` — 온라인 매칭(현재 *대기열* 방식 → **방 코드로 확장 대상**)
+- `MineApp/Multiplayer/RaceViewModel.swift` — 레이스 진행/승패 판정
+- `MineApp/Multiplayer/MultiplayerView.swift` — 레이스 UI (검색→레이스→결과)
+- `MineApp/Home/StartView.swift` — 홈/진입(멀티·대전 버튼, 난이도 시트)
+- `MineApp/Game/ContentView.swift` — 혼자/오프라인 판 코드 대전 게임 화면
 - `MULTIPLAYER_SETUP.md` — Firebase 셋업 단계별 가이드
 
 ---

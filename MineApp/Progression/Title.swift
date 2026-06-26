@@ -33,6 +33,16 @@ enum TitleRarity: Int, Comparable {
         case .legendary: return "전설"
         }
     }
+
+    /// 배지 앞 아이콘 — 희귀도가 높을수록 화려하게.
+    var icon: String {
+        switch self {
+        case .common:    return "rosette"
+        case .rare:      return "seal.fill"
+        case .epic:      return "sparkles"
+        case .legendary: return "crown.fill"
+        }
+    }
 }
 
 // MARK: - 업적 조건
@@ -53,6 +63,7 @@ enum Goal: Equatable {
     case jackpot(Int)                 // x3 뽑기 잭팟 N회
     case themesOwned(Int)             // 색상 테마 N개 보유
     case coinsAtLeast(Int)            // 코인 N개 보유(현재 잔액)
+    case iapPurchases(Int)            // 인앱 결제 누적 N회(후원)
 }
 
 // MARK: - 칭호 획득 경로
@@ -139,6 +150,10 @@ struct Title: Identifiable, Equatable {
         Title(id: "collector", name: "수집가", rarity: .rare,
               source: .achievement(.themesOwned(3)), hint: "색상 테마 3개 보유"),
 
+        // 후원 — 첫 인앱 구매에 대한 감사 칭호.
+        Title(id: "coffee_supporter", name: "개발자에게 커피 사주신 분", rarity: .legendary,
+              source: .achievement(.iapPurchases(1)), hint: "첫 인앱 구매로 후원하기"),
+
         // 히든
         Title(id: "jackpot", name: "잭팟 주인공", rarity: .legendary,
               source: .achievement(.jackpot(1)), hint: "x3 뽑기에서 잭팟 터뜨리기", hidden: true),
@@ -189,18 +204,28 @@ struct TitleBadgeView: View {
             EmptyView()
         } else {
             let rarity = Title.byName(name)?.rarity ?? .common
-            HStack(spacing: 3) {
-                Image(systemName: "rosette")
+            HStack(spacing: 4) {
+                Image(systemName: rarity.icon)
                     .font(.system(size: size - 1, weight: .bold))
                 Text(name)
-                    .font(.system(size: size, weight: .bold))
+                    .font(.system(size: size, weight: .heavy))
                     .lineLimit(1)
+                    .minimumScaleFactor(0.85)
             }
-            .foregroundColor(rarity.color)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2)
-            .background(Capsule().fill(rarity.color.opacity(0.16)))
-            .overlay(Capsule().stroke(rarity.color.opacity(0.40), lineWidth: 0.8))
+            .foregroundStyle(rarity.color)
+            .padding(.horizontal, size * 0.8)
+            .padding(.vertical, size * 0.3)
+            .background(
+                Capsule().fill(
+                    LinearGradient(
+                        colors: [rarity.color.opacity(0.24), rarity.color.opacity(0.10)],
+                        startPoint: .top, endPoint: .bottom
+                    )
+                )
+            )
+            .overlay(Capsule().stroke(rarity.color.opacity(0.45), lineWidth: 0.8))
+            // 전설 칭호만 은은하게 빛나게 — 시선이 자연스럽게 가도록.
+            .shadow(color: rarity.color.opacity(rarity == .legendary ? 0.40 : 0), radius: 4, y: 1)
         }
     }
 }
