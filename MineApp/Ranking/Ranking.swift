@@ -89,8 +89,6 @@ final class RankingStore: ObservableObject {
     @Published private(set) var bestWinStreak: Int = 0
     /// 협동("너에게 닿기를") 누적 성공 횟수.
     @Published private(set) var touchClears: Int = 0
-    /// 인앱 결제 누적 횟수(후원 칭호 평가용). 영구 저장하며, 해금된 칭호는 unlockedTitleIDs로 클라우드 동기화된다.
-    @Published private(set) var iapPurchases: Int = 0
     /// 현재 진행 중인 연승(파생값) — bestWinStreak 계산용. 저장하지만 클라우드 백업은 안 한다.
     private var currentWinStreak: Int = 0
 
@@ -166,7 +164,6 @@ final class RankingStore: ObservableObject {
         static let bestWinStreak    = "stats.bestWinStreak"
         static let currentWinStreak = "stats.currentWinStreak"
         static let touchClears      = "stats.touchClears"
-        static let iapPurchases     = "stats.iapPurchases"
         static let dailyDay         = "daily.day"        // 일일 도전과제 오늘 날짜 키(바뀌면 진행/수령 리셋)
         static let dailyProgress    = "daily.progress"   // [kind.rawValue: 오늘 진행값]
         static let dailyClaimed     = "daily.claimed"    // 오늘 수령 완료한 kind 목록
@@ -230,7 +227,6 @@ final class RankingStore: ObservableObject {
         bestWinStreak    = defaults.integer(forKey: Keys.bestWinStreak)
         currentWinStreak = defaults.integer(forKey: Keys.currentWinStreak)
         touchClears      = defaults.integer(forKey: Keys.touchClears)
-        iapPurchases     = defaults.integer(forKey: Keys.iapPurchases)
         adsWatchedToday = defaults.integer(forKey: Keys.adsWatchedToday)
         adRewardDay     = defaults.string(forKey: Keys.adRewardDay) ?? ""
         rollOverAdDayIfNeeded()   // 마지막 시청 이후 날짜가 지났으면 오늘 횟수를 리셋
@@ -342,14 +338,6 @@ final class RankingStore: ObservableObject {
         goldenMinesFound += 1
         defaults.set(goldenMinesFound, forKey: Keys.goldenMinesFound)
         bumpDaily(.golden)
-        refreshAchievements()
-    }
-
-    /// 인앱 결제가 완료될 때마다 호출 — 누적 카운터를 올리고 후원 칭호(첫 결제)를 평가한다.
-    /// IAPStore가 검증된 새 트랜잭션마다 1회 호출한다.
-    func recordIAPPurchase() {
-        iapPurchases += 1
-        defaults.set(iapPurchases, forKey: Keys.iapPurchases)
         refreshAchievements()
     }
 
@@ -529,7 +517,6 @@ final class RankingStore: ObservableObject {
         case .jackpot(let n):                                        return (min(gachaJackpots, n), n, gachaJackpots >= n)
         case .themesOwned(let n):                                    return (min(ownedThemeIDs.count, n), n, ownedThemeIDs.count >= n)
         case .coinsAtLeast(let n):                                   return (min(coins, n), n, coins >= n)
-        case .iapPurchases(let n):                                   return (min(iapPurchases, n), n, iapPurchases >= n)
         }
     }
 
@@ -949,7 +936,6 @@ final class RankingStore: ObservableObject {
         bestWinStreak = 0;    defaults.set(0, forKey: Keys.bestWinStreak)
         currentWinStreak = 0; defaults.set(0, forKey: Keys.currentWinStreak)
         touchClears = 0;      defaults.set(0, forKey: Keys.touchClears)
-        iapPurchases = 0;     defaults.set(0, forKey: Keys.iapPurchases)
 
         // 일일 도전과제: 오늘치를 비우고 새로 시작(dailyDay를 비우면 rollOver가 진행/수령을 리셋·저장)
         dailyDay = ""

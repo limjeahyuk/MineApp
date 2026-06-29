@@ -28,8 +28,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
             Auth.auth().signInAnonymously()
         }
         #endif
-        // 인앱결제: 트랜잭션 리스너 시작 + 미완 트랜잭션 지급 + 상품 로드.
-        IAPStore.shared.start()
         // 보상형 광고 SDK는 ATT 동의 결과를 반영하기 위해 앱 활성화 후(RootView의 .task)에서 시작한다.
         return true
     }

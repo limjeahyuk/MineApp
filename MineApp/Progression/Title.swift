@@ -63,7 +63,6 @@ enum Goal: Equatable {
     case jackpot(Int)                 // x3 뽑기 잭팟 N회
     case themesOwned(Int)             // 색상 테마 N개 보유
     case coinsAtLeast(Int)            // 코인 N개 보유(현재 잔액)
-    case iapPurchases(Int)            // 인앱 결제 누적 N회(후원)
 }
 
 // MARK: - 칭호 획득 경로
@@ -149,10 +148,6 @@ struct Title: Identifiable, Equatable {
               source: .achievement(.draws(100)), hint: "뽑기 100회"),
         Title(id: "collector", name: "수집가", rarity: .rare,
               source: .achievement(.themesOwned(3)), hint: "색상 테마 3개 보유"),
-
-        // 후원 — 첫 인앱 구매에 대한 감사 칭호.
-        Title(id: "coffee_supporter", name: "개발자에게 커피 사주신 분", rarity: .legendary,
-              source: .achievement(.iapPurchases(1)), hint: "첫 인앱 구매로 후원하기"),
 
         // 히든
         Title(id: "jackpot", name: "잭팟 주인공", rarity: .legendary,

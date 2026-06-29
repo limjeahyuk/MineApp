@@ -78,9 +78,8 @@ struct TripleDrawResult {
 
 // MARK: - 상점
 
-/// 코인 상점 — 코인 잔액 확인 + 광고 보고 무료 코인 받기(하루 한도) + 코인 패키지 구매.
+/// 코인 상점 — 코인 잔액 확인 + 광고 보고 무료 코인 받기(하루 한도) + 코인으로 아이템 뽑기.
 ///
-/// - 구매: StoreKit 인앱결제(`IAPStore`)로 처리한다(가격은 지역 통화 자동, 검증 후 코인 지급).
 /// - 광고: 실제 AdMob 보상형 광고(`RewardedAdManager`)를 띄우고, 미준비 시 시뮬레이션(`RewardedAdView`)으로 폴백한다.
 struct ShopView: View {
     /// 상점 안의 두 화면 — 코인으로 아이템을 '쓰는' 뽑기와 코인을 '채우는' 충전.
@@ -103,10 +102,6 @@ struct ShopView: View {
 
     /// 보상형 광고(시뮬) 표시 중.
     @State private var showingAd = false
-    /// 인앱결제 상품/구매 처리.
-    @ObservedObject private var iap = IAPStore.shared
-    /// 구매 진행 중인 상품 ID(중복 탭 방지·스피너 표시). 없으면 nil.
-    @State private var purchasing: String?
     /// 하단에 잠깐 떴다 사라지는 안내(보상/충전/획득 결과).
     @State private var toast: String?
 
@@ -157,7 +152,6 @@ struct ShopView: View {
                         earnHint
                     case .coins:
                         freeCoinsSection
-                        purchaseSection
                         footnote
                     }
                     Spacer(minLength: 0)
@@ -178,7 +172,6 @@ struct ShopView: View {
         }
         .onAppear {
             store.refreshDailyRewards()                       // 날짜가 지났으면 오늘 광고 횟수 리셋
-            if iap.products.isEmpty { Task { await iap.loadProducts() } }   // 상품이 아직이면 다시 시도
         }
         .onDisappear { spinTask?.cancel(); spinning = false }   // 슬롯 도는 중 닫혀도 안전하게 정리
         // 보상형 광고(시뮬레이션) — 끝까지 보면 코인 지급.
@@ -291,88 +284,6 @@ struct ShopView: View {
                 .font(.system(size: 11, weight: .medium))
                 .foregroundColor(Theme.textTertiary)
         }
-    }
-
-    // MARK: 코인 충전 — 패키지
-
-    private var purchaseSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            sectionLabel("코인 충전", accent: gold)
-            ForEach(CoinPack.all) { pack in
-                packRow(pack)
-            }
-        }
-    }
-
-    private func packRow(_ pack: CoinPack) -> some View {
-        // 가격은 StoreKit 상품의 지역 통화 표시값을 쓰고, 아직 못 불러왔으면 표기용 기본값으로 폴백한다.
-        let product = iap.product(for: pack.id)
-        let isPurchasing = (purchasing == pack.id)
-        let priceText = product?.displayPrice ?? pack.price
-        return Button {
-            purchase(pack)
-        } label: {
-            HStack(spacing: 14) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 13)
-                        .fill(gold.opacity(0.18))
-                        .frame(width: 50, height: 50)
-                    Text(pack.emoji).font(.system(size: 26))
-                }
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(pack.title)
-                            .font(.system(size: 16, weight: .bold))
-                            .foregroundColor(Theme.text)
-                        if pack.featured {
-                            Text("BEST")
-                                .font(.system(size: 9, weight: .heavy))
-                                .foregroundColor(.black)
-                                .padding(.horizontal, 6).padding(.vertical, 2)
-                                .background(Capsule().fill(gold))
-                        }
-                    }
-                    HStack(spacing: 5) {
-                        GoldenMineIcon(size: 14)
-                        Text("\(pack.totalCoins.formatted()) 코인")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(Theme.textSecondary)
-                        if pack.bonus > 0 {
-                            Text("+\(pack.bonus) 보너스")
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundColor(Color(red: 0.20, green: 0.62, blue: 0.50))
-                        }
-                    }
-                }
-                Spacer()
-                Group {
-                    if isPurchasing {
-                        ProgressView().controlSize(.small).tint(.white)
-                    } else {
-                        Text(priceText)
-                            .font(.system(size: 15, weight: .bold))
-                            .foregroundColor(.white)
-                    }
-                }
-                .padding(.horizontal, 14)
-                .frame(minWidth: 74, minHeight: 38)
-                .background(Capsule().fill(LinearGradient(
-                    colors: [gold, gold.opacity(0.82)],
-                    startPoint: .top, endPoint: .bottom)))
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .background(
-                RoundedRectangle(cornerRadius: 16)
-                    .fill(Theme.fill)
-                    .overlay(RoundedRectangle(cornerRadius: 16)
-                        .stroke(pack.featured ? gold.opacity(0.55) : Theme.border.opacity(0.4),
-                                lineWidth: pack.featured ? 1.5 : 1))
-            )
-        }
-        .buttonStyle(.plain)
-        .disabled(purchasing != nil)
-        .opacity(purchasing != nil && !isPurchasing ? 0.6 : 1)
     }
 
     // MARK: 아이템 뽑기 — 결과 카드 (단일: 🎰/아이템, x3: 슬롯 3릴)
@@ -624,7 +535,7 @@ struct ShopView: View {
     // MARK: 안내
 
     private var footnote: some View {
-        Text("결제는 App Store를 통해 안전하게 처리됩니다. 코인은 계정 연동 시 클라우드에 안전하게 보관돼요.")
+        Text("코인은 계정 연동 시 클라우드에 안전하게 보관돼요.")
             .font(.system(size: 11))
             .foregroundColor(Theme.textTertiary)
             .multilineTextAlignment(.center)
@@ -667,34 +578,6 @@ struct ShopView: View {
         }
         if !presented {
             showingAd = true   // 광고 미준비(개발/오프라인) → 시뮬레이션 폴백
-        }
-    }
-
-    /// 코인 패키지를 StoreKit으로 구매한다. 결제·검증·지급은 `IAPStore`가 처리한다.
-    /// 시스템 결제 시트가 직접 확인을 받으므로 별도 확인 알럿은 두지 않는다.
-    private func purchase(_ pack: CoinPack) {
-        Haptics.tap()
-        guard let product = iap.product(for: pack.id) else {
-            showToast("상품 정보를 불러오는 중이에요 · 잠시 후 다시 시도해 주세요")
-            Task { await iap.loadProducts() }
-            return
-        }
-        purchasing = pack.id
-        Task {
-            let result = await iap.purchase(product)
-            purchasing = nil
-            switch result {
-            case .success(let coins):
-                Haptics.notify(.success)
-                showToast("🪙 \(coins.formatted()) 코인 충전 완료!")
-            case .pending:
-                showToast("승인 대기 중이에요 · 승인되면 코인이 지급돼요")
-            case .cancelled:
-                break
-            case .failed(let msg):
-                Haptics.notify(.error)
-                showToast("결제 실패 · \(msg)")
-            }
         }
     }
 
@@ -780,33 +663,6 @@ struct ShopView: View {
             if toast == msg { toast = nil }
         }
     }
-}
-
-// MARK: - 코인 패키지
-
-/// 충전 가능한 코인 패키지. id는 출시 시 StoreKit 상품 ID로 매핑하면 된다.
-struct CoinPack: Identifiable {
-    let id: String          // App Store Connect 상품 ID와 동일해야 한다. 예) "coins.handful"
-    let emoji: String
-    let title: String
-    let coins: Int          // 기본 지급 코인
-    let bonus: Int          // 보너스 코인(표시용 강조)
-    let price: String       // 폴백 표시 가격(상품 미로딩 시). 실제 가격은 StoreKit product.displayPrice.
-    let featured: Bool
-
-    /// 실제로 지급되는 총 코인.
-    var totalCoins: Int { coins + bonus }
-
-    static let all: [CoinPack] = [
-        CoinPack(id: "coins.handful", emoji: "🪙", title: "한 줌",
-                 coins: 100, bonus: 0,   price: "₩1,100",  featured: false),
-        CoinPack(id: "coins.pouch",   emoji: "💰", title: "주머니",
-                 coins: 500, bonus: 50,  price: "₩3,300",  featured: false),
-        CoinPack(id: "coins.sack",    emoji: "🎁", title: "한 자루",
-                 coins: 1200, bonus: 200, price: "₩6,600",  featured: false),
-        CoinPack(id: "coins.chest",   emoji: "🧰", title: "보물 상자",
-                 coins: 3000, bonus: 800, price: "₩15,000", featured: true),
-    ]
 }
 
 // MARK: - 보상형 광고 (시뮬레이션)
