@@ -5,6 +5,8 @@ struct RankingView: View {
     let onClose: () -> Void
 
     @ObservedObject private var store = RankingStore.shared
+    @ObservedObject private var gameCenter = GameCenterService.shared
+    private var gameCenterReady: Bool { gameCenter.isAuthenticated }
     @State private var difficulty: Difficulty = .beginner
     @State private var onlineByDiff: [Difficulty: [ScoreEntry]] = [:]
     @State private var loadingDiff: Set<Difficulty> = []
@@ -137,6 +139,21 @@ struct RankingView: View {
                 .font(.system(size: 20, weight: .heavy, design: .rounded))
                 .foregroundColor(Theme.text)
             Spacer()
+
+            // 게임 센터 대시보드 — 인증됐을 때만 노출(자체 랭킹과 병행).
+            if gameCenterReady {
+                Button {
+                    Haptics.tap()
+                    GameCenterService.shared.presentDashboard()
+                } label: {
+                    Image(systemName: "gamecontroller.fill")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundColor(gold)
+                        .frame(width: 36, height: 36)
+                        .background(Circle().fill(Theme.fill))
+                }
+                .buttonStyle(.plain)
+            }
 
             // 내 닉네임 표시(읽기 전용) — 변경은 '내 정보'에서.
             HStack(spacing: 5) {

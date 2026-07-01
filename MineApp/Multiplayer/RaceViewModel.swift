@@ -5,9 +5,10 @@ import Combine
 /// 매칭→레이스→결과 흐름과 승패 판정을 담당한다.
 @MainActor
 final class RaceViewModel: ObservableObject {
-    enum Flow { case searching, racing, finished }
+    enum Flow { case searching, starting, racing, finished }
 
     @Published private(set) var flow: Flow = .searching
+    @Published private(set) var startCountdown = 3      // 매칭 직후 시작 카운트다운(3→2→1)
     @Published private(set) var opponent = OpponentStatus()
     @Published private(set) var result: RaceResult?
     @Published private(set) var opponentLeft = false   // 상대 이탈로 인한 부전승 여부(결과 문구용)
@@ -23,6 +24,7 @@ final class RaceViewModel: ObservableObject {
     private let service: MatchService
     private var mode: RaceMode = .quick(.beginner, .speed)
     private var cancellables = Set<AnyCancellable>()
+    private var countdownTask: Task<Void, Never>?
 
     init(service: MatchService) {
         self.service = service
@@ -119,12 +121,8 @@ final class RaceViewModel: ObservableObject {
                 let info = try await self.matchInfo(for: mode)
                 self.match = info
                 self.game.difficulty = info.difficulty
-                // 지뢰 대결·합동은 한 보드를 실시간 공유한다.
-                self.game.startSeededGame(seed: info.seed, safeR: info.safeR, safeC: info.safeC,
-                                          rule: info.rule, shared: info.rule.sharesBoard)
-                self.flow = .racing
-                self.service.beginRace()
-                self.startAfkTimer()
+                // 바로 시작하면 어색하므로, 상대를 만났음을 알리고 잠깐 카운트다운한 뒤 시작한다.
+                self.beginStartCountdown(info: info)
             } catch is CancellationError {
                 // 취소됨 — 화면 닫힘에 맡김
             } catch {
@@ -139,6 +137,36 @@ final class RaceViewModel: ObservableObject {
         case .host(let d, let rule):        return try await service.createRoom(difficulty: d, rule: rule)
         case .join(let code):               return try await service.joinRoom(code: code)
         }
+    }
+
+    /// 매칭 직후 — 상대를 만났음을 알리는 시작 카운트다운(3→2→1) 후 실제 레이스를 시작한다.
+    /// 보드는 카운트다운이 끝난 뒤에 만들어 타이머가 0부터 정확히 시작되게 한다.
+    private func beginStartCountdown(info: MatchInfo) {
+        countdownTask?.cancel()
+        flow = .starting
+        startCountdown = 3
+        Haptics.tap()
+        countdownTask = Task { [weak self] in
+            for n in stride(from: 3, through: 1, by: -1) {
+                guard let self else { return }
+                self.startCountdown = n
+                Haptics.tap()
+                try? await Task.sleep(nanoseconds: 800_000_000)
+                if Task.isCancelled { return }
+            }
+            self?.beginRace(info: info)
+        }
+    }
+
+    /// 카운트다운 종료 — 시드 보드를 만들어 레이스를 실제로 시작한다.
+    private func beginRace(info: MatchInfo) {
+        guard flow == .starting else { return }
+        // 지뢰 대결·합동은 한 보드를 실시간 공유한다.
+        game.startSeededGame(seed: info.seed, safeR: info.safeR, safeC: info.safeC,
+                             rule: info.rule, shared: info.rule.sharesBoard)
+        flow = .racing
+        service.beginRace()
+        startAfkTimer()
     }
 
     /// "다시하기". 코드로 만난 상대(host/join)는 같은 상대와 자동 재대결하고,
@@ -168,11 +196,7 @@ final class RaceViewModel: ObservableObject {
                 self.match = info
                 self.rematching = false
                 self.game.difficulty = info.difficulty
-                self.game.startSeededGame(seed: info.seed, safeR: info.safeR, safeC: info.safeC,
-                                          rule: info.rule, shared: info.rule.sharesBoard)
-                self.flow = .racing
-                self.service.beginRace()
-                self.startAfkTimer()
+                self.beginStartCountdown(info: info)
             } catch is CancellationError {
                 self.rematching = false
             } catch MatchError.cancelled {
@@ -185,6 +209,7 @@ final class RaceViewModel: ObservableObject {
     }
 
     func leave() {
+        countdownTask?.cancel()
         stopAfkTimer()
         service.leave()
     }

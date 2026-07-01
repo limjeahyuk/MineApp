@@ -28,6 +28,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
             Auth.auth().signInAnonymously()
         }
         #endif
+        // Game Center 로그인 — 인증 UI가 필요하면 자동 표시. 자체 랭킹과 병행 동작한다.
+        Task { @MainActor in GameCenterService.shared.authenticate() }
         // 보상형 광고 SDK는 ATT 동의 결과를 반영하기 위해 앱 활성화 후(RootView의 .task)에서 시작한다.
         return true
     }

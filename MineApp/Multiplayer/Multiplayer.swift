@@ -186,7 +186,7 @@ final class MockMatchService: MatchService {
     private var lastDifficulty: Difficulty = .intermediate   // 재대결 시 같은 난이도 재사용
     private var mineGoal = 10   // 지뢰 사냥 모드에서 봇이 도달할 정답깃발 수
 
-    init(opponentFinishSeconds: Int = Int.random(in: 18...34)) {
+    init(opponentFinishSeconds: Int = Int.random(in: 27...45)) {
         finishAt = max(3, opponentFinishSeconds)
     }
 
@@ -424,7 +424,7 @@ final class BotMatchService: MatchService {
                 self.botActOnce(on: model)
                 // 후반으로 갈수록 봇이 느려지도록 진행도 기반 배율을 곱한다(초반 빠름·후반 완화).
                 let pace = Self.paceMultiplier(self.botProgress(of: model))
-                let jitter = Double.random(in: 0.8...1.4)
+                let jitter = Double.random(in: 0.75...1.6)
                 try? await Task.sleep(nanoseconds: UInt64(base * pace * jitter * 1_000_000_000))
             }
         }
@@ -455,7 +455,7 @@ final class BotMatchService: MatchService {
             while !Task.isCancelled {
                 guard let self, let model = self.botModel, model.state == .playing else { return }
                 self.botActOnceCoop(on: model)
-                let jitter = Double.random(in: 0.8...1.4)
+                let jitter = Double.random(in: 0.75...1.6)
                 try? await Task.sleep(nanoseconds: UInt64(base * jitter * 1_000_000_000))
             }
         }
@@ -603,20 +603,20 @@ final class BotMatchService: MatchService {
     /// 사용자 요청: 초급은 그대로(짧게), 중급 ≈1분, 고급 ≈5분, 최고급 ≈10분. ±는 매번 살짝 달라지게 둔 것.
     private static func speedFinishSeconds(for d: Difficulty) -> Int {
         switch d {
-        case .beginner:     return Int.random(in: 18...26)     // ≈20초 (기존과 비슷하게 짧게)
-        case .intermediate: return Int.random(in: 55...65)     // ≈1분
-        case .expert:       return Int.random(in: 285...315)   // ≈5분
-        case .ultimate:     return Int.random(in: 570...630)   // ≈10분
+        case .beginner:     return Int.random(in: 27...43)      // ≈35초 (여유 있게, 편차 크게)
+        case .intermediate: return Int.random(in: 80...120)     // ≈1분40초
+        case .expert:       return Int.random(in: 360...480)    // ≈7분
+        case .ultimate:     return Int.random(in: 720...1000)   // ≈14분
         }
     }
 
     /// 난이도별 봇의 한 수 간격(초). 클수록 봇이 느리고(약하고), 사람이 이기기 쉽다.
     private static func turnInterval(for d: Difficulty) -> Double {
         switch d {
-        case .beginner:     return 2.2
-        case .intermediate: return 1.6
-        case .expert:       return 1.3
-        case .ultimate:     return 1.1
+        case .beginner:     return 2.6
+        case .intermediate: return 1.9
+        case .expert:       return 1.5
+        case .ultimate:     return 1.3
         }
     }
 

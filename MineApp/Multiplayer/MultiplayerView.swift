@@ -55,6 +55,7 @@ struct MultiplayerView: View {
 
             switch vm.flow {
             case .searching: searchingView
+            case .starting: startingView
             case .racing, .finished: raceView
             }
 
@@ -210,6 +211,45 @@ struct MultiplayerView: View {
                 .padding(.horizontal, 36)
                 .padding(.bottom, 24)
         }
+    }
+
+    // MARK: 매칭 성사 — 시작 카운트다운
+
+    /// 상대를 만났음을 알리고 잠깐 카운트다운하는 인트로(갑자기 시작하지 않도록).
+    private var startingView: some View {
+        VStack(spacing: 22) {
+            Spacer()
+            Text(isCoop ? "파트너를 만났어요!" : "상대를 만났어요!")
+                .font(.system(size: 22, weight: .bold))
+                .foregroundColor(Theme.text)
+
+            // 상대 카드 — 이름 + 칭호 배지
+            VStack(spacing: 8) {
+                Image(systemName: isCoop ? "person.2.fill" : "person.fill")
+                    .font(.system(size: 30, weight: .bold))
+                    .foregroundColor(isCoop ? coopColor : oppColor)
+                    .frame(width: 64, height: 64)
+                    .background(Circle().fill(Theme.fill))
+                Text(vm.match?.opponentName ?? (isCoop ? "파트너" : "상대"))
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundColor(Theme.text)
+                TitleBadgeView(name: vm.match?.opponentTitle ?? "", size: 9)
+            }
+
+            // 카운트다운 숫자
+            Text("\(vm.startCountdown)")
+                .font(.system(size: 64, weight: .heavy, design: .rounded))
+                .foregroundColor(isCoop ? coopColor : meColor)
+                .monospacedDigit()
+                .id(vm.startCountdown)   // 숫자가 바뀔 때마다 전환 애니메이션
+                .transition(.scale.combined(with: .opacity))
+
+            Text(isCoop ? "잠시 후 함께 시작합니다" : "잠시 후 시작합니다")
+                .font(.system(size: 14))
+                .foregroundColor(Theme.textSecondary)
+            Spacer()
+        }
+        .animation(.easeOut(duration: 0.2), value: vm.startCountdown)
     }
 
     // MARK: 레이스

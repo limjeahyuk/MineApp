@@ -263,6 +263,8 @@ final class RankingStore: ObservableObject {
             }
             defaults.set(currentWinStreak, forKey: Keys.currentWinStreak)
             bumpDaily(.raceWins)
+            GameCenterService.shared.submitRaceWins(raceWins)
+            reportRaceWinAchievements()
         case .lose:
             raceLosses += 1; defaults.set(raceLosses, forKey: Keys.losses)
             currentWinStreak = 0; defaults.set(0, forKey: Keys.currentWinStreak)
@@ -672,9 +674,42 @@ final class RankingStore: ObservableObject {
         persist()
         backupIfLinked()
         if isBest { online.submitBest(entry) }   // 신기록만 온라인 반영(쓰기 절약 + 1인 1행 유지)
+        if isBest { GameCenterService.shared.submitSoloTime(timeSec, difficulty: difficulty) }
         bumpDaily(.clears)
         refreshAchievements()
+        reportSoloAchievements()
         return isBest
+    }
+
+    // MARK: - Game Center 업적/동기화 (자체 랭킹과 병행)
+
+    /// 솔로 클리어 관련 업적 보고 — 첫 클리어, 모든 난이도 클리어.
+    private func reportSoloAchievements() {
+        let gc = GameCenterService.shared
+        let cleared = Difficulty.allCases.filter { bestLocal($0) != nil }
+        if !cleared.isEmpty { gc.reportAchievement(GameCenterService.AchievementID.firstClear, percent: 100) }
+        let allCount = Difficulty.allCases.count
+        gc.reportAchievement(GameCenterService.AchievementID.clearAll,
+                             percent: Double(cleared.count) / Double(allCount) * 100)
+    }
+
+    /// 대전 승수 관련 업적 보고 — 첫 승, 50승, 100승(진행도 포함).
+    private func reportRaceWinAchievements() {
+        let gc = GameCenterService.shared
+        if raceWins >= 1 { gc.reportAchievement(GameCenterService.AchievementID.firstWin, percent: 100) }
+        gc.reportAchievement(GameCenterService.AchievementID.wins50,  percent: min(100, Double(raceWins) / 50 * 100))
+        gc.reportAchievement(GameCenterService.AchievementID.wins100, percent: min(100, Double(raceWins) / 100 * 100))
+    }
+
+    /// 인증 직후 호출 — 현재 누적 기록 전체를 Game Center로 한 번 밀어 넣는다(병행 동기화).
+    func syncToGameCenter() {
+        let gc = GameCenterService.shared
+        for d in Difficulty.allCases {
+            if let best = bestLocal(d) { gc.submitSoloTime(best, difficulty: d) }
+        }
+        gc.submitRaceWins(raceWins)
+        reportSoloAchievements()
+        reportRaceWinAchievements()
     }
 
     /// "너에게 닿기를"(협동) 한 판 성공 기록 — 로컬 최고 갱신 + (개인 신기록이면) 온라인 반영. 새 최고면 true.
