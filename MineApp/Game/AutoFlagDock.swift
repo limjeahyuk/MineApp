@@ -17,28 +17,20 @@ struct AutoFlagDock: View {
     var megaphoneTickets: Int? = nil
     /// 확성기 버튼을 눌렀을 때 — 내 위치를 파트너에게 핑(호출부가 game.useMegaphone 연결).
     var onMegaphone: (() -> Void)? = nil
-    /// 변환기 아이템 남은 수 — nil이면 변환기 항목 없음. 값이 있으면 같은 도크에 변환기 버튼을 함께 넣는다.
-    var converterTickets: Int? = nil
-    /// 변환기 버튼을 눌렀을 때 — 3초간 변환을 켠다(호출부가 game.useConverter 연결).
-    var onConverter: (() -> Void)? = nil
-    /// 변환기가 지금 활성(3초 카운트다운 중)인지 — 버튼을 강조 표시한다.
-    var converterActive: Bool = false
 
     @State private var drawerOpen = false
     @State private var drawerOffsetY: CGFloat = 0       // 손잡이 세로 위치(드래그로 이동, 0=가운데)
     @GestureState private var drawerDrag: CGFloat = 0   // 드래그 중 실시간 이동량
-    /// 같은 도크에 쌓인 칩들(자동깃발·확성기·변환기)을 가장 넓은 칩 너비로 통일 — 왼쪽 가장자리가 어긋나지 않게.
+    /// 같은 도크에 쌓인 칩들(자동깃발·확성기)을 가장 넓은 칩 너비로 통일 — 왼쪽 가장자리가 어긋나지 않게.
     @State private var chipWidth: CGFloat? = nil
 
     private let itemAccent = Color(red: 0.58, green: 0.42, blue: 0.96)   // 자동깃발 보라
     private let megaphoneAccent = Color(red: 0.95, green: 0.78, blue: 0.30)   // 확성기 골드
-    private let converterAccent = Color(red: 0.20, green: 0.72, blue: 0.55)   // 변환기 에메랄드
 
     private var disabled: Bool { tickets <= 0 || !isPlaying }
     private var megaphoneDisabled: Bool { (megaphoneTickets ?? 0) <= 0 || !isPlaying }
-    private var converterDisabled: Bool { (converterTickets ?? 0) <= 0 || !isPlaying }
-    /// 손잡이 강조색 판단 — 자동깃발·확성기·변환기 중 하나라도 쓸 수 있으면 강조.
-    private var anyItemReady: Bool { isPlaying && (tickets > 0 || (megaphoneTickets ?? 0) > 0 || (converterTickets ?? 0) > 0) }
+    /// 손잡이 강조색 판단 — 자동깃발·확성기 중 하나라도 쓸 수 있으면 강조.
+    private var anyItemReady: Bool { isPlaying && (tickets > 0 || (megaphoneTickets ?? 0) > 0) }
 
     var body: some View {
         Group {
@@ -54,12 +46,13 @@ struct AutoFlagDock: View {
         }
     }
 
-    /// 아이템 버튼/손잡이 탭 — 티켓이 있으면 발동 대기(probing)를 켠다. 서랍은 그대로 열어 둬 연속 사용이 쉽다. 다시 누르면 취소.
+    /// 아이템 버튼/손잡이 탭 — 티켓이 있으면 발동 대기(probing)를 켠다. 다시 누르면 취소.
     private func toggleProbing() {
         Haptics.tap()
         if probing { probing = false; return }
         guard tickets > 0, isPlaying else { return }
         probing = true
+        drawerOpen = false   // 발동 대기로 들어가면 서랍을 닫아 보드(숫자칸 선택)를 가리지 않는다
     }
 
     /// 아이템 버튼(공유 비주얼) — 깃발 아이콘 + 남은 개수. 발동 중엔 강조 표시.
@@ -101,7 +94,7 @@ struct AutoFlagDock: View {
     }
 
     /// 확성기 버튼(서랍 안, 자동깃발과 같은 결) — 누르면 즉시 내 위치를 파트너에게 핑한다.
-    /// 자동깃발과 달리 발동 대기(probing)가 없어 한 번 탭으로 끝난다. 서랍은 그대로 열어 둔다.
+    /// 자동깃발과 달리 발동 대기(probing)가 없어 한 번 탭으로 끝난다. 사용하면 서랍을 닫는다.
     @ViewBuilder
     private func megaphoneItemButton(dense: Bool) -> some View {
         let count = megaphoneTickets ?? 0
@@ -109,6 +102,7 @@ struct AutoFlagDock: View {
             Haptics.tap()
             guard count > 0, isPlaying else { return }
             onMegaphone?()
+            drawerOpen = false   // 사용하면 서랍을 닫는다
         } label: {
             HStack(spacing: dense ? 6 : 8) {
                 Image(systemName: "megaphone.fill")
@@ -137,54 +131,9 @@ struct AutoFlagDock: View {
         .animation(.easeInOut(duration: 0.15), value: count)
     }
 
-    /// 변환기 버튼(자동깃발/확성기와 같은 결) — 누르면 즉시 3초간 변환을 켠다.
-    /// 활성 중(3초)엔 강조 표시하고, 활성 중에는 다시 눌러도 무시(중복 발동 방지).
-    @ViewBuilder
-    private func converterItemButton(dense: Bool) -> some View {
-        let count = converterTickets ?? 0
-        Button {
-            Haptics.tap()
-            guard count > 0, isPlaying, !converterActive else { return }
-            onConverter?()
-            drawerOpen = false   // 발동하면 서랍을 닫고 카운트다운 배너로 안내한다
-        } label: {
-            HStack(spacing: dense ? 6 : 8) {
-                Image(systemName: "wand.and.stars")
-                    .font(.system(size: dense ? 16 : 18, weight: .bold))
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("변환기")
-                        .font(.system(size: dense ? 11 : 13, weight: .bold))
-                    Text(count > 0 ? "남은 \(count)개" : "상점에서 충전")
-                        .font(.system(size: dense ? 9 : 11, weight: .medium))
-                        .opacity(0.85)
-                }
-            }
-            .modifier(EqualChipWidth(width: chipWidth))
-            .foregroundColor(converterActive ? .white : (converterDisabled ? Theme.textTertiary : Theme.text))
-            .padding(.horizontal, dense ? 12 : 16)
-            .padding(.vertical, dense ? 8 : 11)
-            .background(
-                Capsule()
-                    .fill(converterActive ? converterAccent : Theme.fill)
-                    .overlay(Capsule().stroke(
-                        converterActive ? Color.white.opacity(0.85)
-                                        : converterAccent.opacity(converterDisabled ? 0.0 : 0.55),
-                        lineWidth: converterActive ? 2 : 1.5))
-            )
-            .shadow(color: converterActive ? converterAccent.opacity(0.6) : .clear, radius: 8)
-        }
-        .buttonStyle(.plain)
-        .disabled(converterDisabled && !converterActive)
-        .animation(.easeInOut(duration: 0.15), value: count)
-        .animation(.easeInOut(duration: 0.15), value: converterActive)
-    }
-
-    /// 초급·중급: 화면 우측 하단에 떠 있는 아이템 버튼(변환기가 있으면 위에 함께 쌓는다).
+    /// 초급·중급: 화면 우측 하단에 떠 있는 아이템 버튼.
     private var bottomFloatingItem: some View {
         VStack(alignment: .trailing, spacing: 8) {
-            if converterTickets != nil {
-                converterItemButton(dense: false)
-            }
             itemButton(dense: false)
         }
         .padding(.trailing, 14)
@@ -199,9 +148,6 @@ struct AutoFlagDock: View {
                     itemButton(dense: true)                       // 자동깃발
                     if megaphoneTickets != nil {
                         megaphoneItemButton(dense: true)          // 확성기(협동 전용) — 같은 서랍에 함께
-                    }
-                    if converterTickets != nil {
-                        converterItemButton(dense: true)          // 변환기 — 같은 서랍에 함께
                     }
                 }
                     .padding(8)

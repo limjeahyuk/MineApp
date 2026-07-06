@@ -10,7 +10,6 @@ struct MultiplayerView: View {
     @State private var boardZoomed = false
     // 자동깃발(아이템) 발동 대기 — 켜지면 숫자 칸 탭이 자동깃발로 간다.
     @State private var probing = false
-    @State private var converterActive = false   // 변환기 발동 후 3초간 활성(도크 강조용)
     @Environment(\.scenePhase) private var scenePhase   // 백그라운드 동안 자리비움을 세지 않기 위함
     let mode: RaceMode
     let onClose: () -> Void
@@ -66,15 +65,9 @@ struct MultiplayerView: View {
                              isPlaying: vm.game.state == .playing,
                              usesEdgeDrawer: vm.game.difficulty == .expert || vm.game.difficulty == .ultimate,
                              probing: $probing,
-                             drawerBottomPadding: vm.game.difficulty.prefersLandscape ? 40 : 96,
-                             converterTickets: vm.game.converterTickets,
-                             onConverter: fireConverter,
-                             converterActive: converterActive)
+                             drawerBottomPadding: vm.game.difficulty.prefersLandscape ? 40 : 96)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             }
-
-            // 변환기 발동 카운트다운 배너 — 보드 위에 잠깐(입력은 통과).
-            ConverterCountdownBanner(active: converterActive)
 
             if vm.flow == .finished, let result = vm.result {
                 resultOverlay(result)
@@ -275,16 +268,6 @@ struct MultiplayerView: View {
         let used = vm.game.useAutoFlag(r, c)
         probing = false
         if used { Haptics.notify(.success) } else { Haptics.tap() }
-    }
-
-    /// 변환기 발동 — 3초간 활성화하고 도크를 강조한다. 활성 중이거나 보유가 없으면 무시.
-    private func fireConverter() {
-        guard !converterActive, vm.game.useConverter() else { return }
-        Haptics.notify(.success)
-        converterActive = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + GameModel.converterDuration) {
-            converterActive = false
-        }
     }
 
     private var raceTopBar: some View {

@@ -335,6 +335,40 @@ enum SelfTest {
         tm.startShared(seed: 0xBEEF, asHost: true)
         check(tm.megaphoneTickets == 2, "확성기: 새 판 티켓 = 한 판 상한(2), 보유(3개)가 더 많아도")
 
+        // ── 협동 황금지뢰(자연 생성): 보드에 배치 + 호스트/게스트 동일 + 깃발 발견 시 보상 1회 ──────────
+        print("\n[협동 황금지뢰] 자연 생성 + 깃발 발견 보상")
+        let gHost = TouchModel(size: 80)
+        let gGuest = TouchModel(size: 80)
+        var gRewards = 0
+        gHost.onGoldenMineFound = { gRewards += 1 }
+        gHost.startShared(seed: 0xC0DE, asHost: true)
+        gGuest.startShared(seed: 0xC0DE, asHost: false)
+        var hostGolds: [Int] = [], guestGolds: [Int] = []
+        for r in 0..<gHost.size {
+            for c in 0..<gHost.size {
+                if gHost.grid[r][c].isGolden {
+                    hostGolds.append(r * gHost.size + c)
+                    check(gHost.grid[r][c].isMine, "협동 황금: 황금 칸은 반드시 지뢰")
+                }
+                if gGuest.grid[r][c].isGolden { guestGolds.append(r * gGuest.size + c) }
+            }
+        }
+        check(TouchModel.goldenMineRange.contains(hostGolds.count),
+              "협동 황금: 자연 생성 개수 5~10 범위 (실제 \(hostGolds.count))")
+        check(hostGolds == guestGolds, "협동 황금: 같은 시드면 호스트·게스트 황금 개수·위치 동일")
+
+        // 첫 황금지뢰를 깃발로 발견 → 보상 1회, 껐다 켜도 중복 보상 없음
+        if let first = hostGolds.first {
+            let gr = first / gHost.size, gc = first % gHost.size
+            gHost.toggleFlag(gr, gc)
+            check(gRewards == 1, "협동 황금: 깃발 발견 시 보상 1회")
+            gHost.toggleFlag(gr, gc)   // 깃발 해제
+            gHost.toggleFlag(gr, gc)   // 다시 깃발
+            check(gRewards == 1, "협동 황금: 깃발 토글해도 중복 보상 없음")
+        } else {
+            check(false, "협동 황금: 발견할 황금지뢰가 없음")
+        }
+
         // ── 시드 판: 판 코드 (왕복 / 재현성 / 거부) ──────────
         print("\n[시드 판] 판 코드")
         for diff in Difficulty.allCases {
@@ -448,45 +482,30 @@ enum SelfTest {
         rraceSnap.startSeededGame(seed: 0x55, safeR: 4, safeC: 4)
         check(rraceSnap.makeResumeSnapshot() == nil, "이어하기: 레이스 판은 스냅샷 제외")
 
-        // ── 변환기(아이템): 발동 후 깃발로 찾은 지뢰가 황금지뢰로(한 판 1회·최대 5개) ──────────
-        print("\n[변환기] 발동 후 깃발 친 지뢰 → 황금지뢰(최대 5개)")
-        var cvInv = 2                          // 보유 변환기(주입) — 한 판 상한 1이라 티켓은 1
-        let cv = GameModel()
-        cv.converterSupplier = { cvInv }
-        cv.onConsumeConverter = { cvInv -= 1 }
-        var goldRewards = 0
-        cv.onGoldenMineFound = { goldRewards += 1 }
-        cv.startSolo(difficulty: .expert)
-        check(cv.converterTickets == 1, "변환기: 새 판 티켓 = 한 판 상한(1), 보유가 더 많아도")
-        cv.reveal(0, 0)                        // 첫 클릭 → 지뢰 배치 + playing
-        check(!cv.converterActive, "변환기: 발동 전엔 비활성")
-        check(cv.useConverter(), "변환기: 발동 성공(true)")
-        check(cv.converterTickets == 0 && cvInv == 1, "변환기: 발동 시 티켓·인벤토리 1개 차감")
-        check(cv.converterActive, "변환기: 발동 직후 활성")
-        check(!cv.useConverter(), "변환기: 한 판 상한 1 — 재발동 불가(false)")
-        // 닫힌 지뢰 칸을 차례로 깃발 → 5개까지만 황금 전환 + 개당 보상
-        var cvFlagged = 0
-        cvLoop: for r in 0..<cv.rows {
-            for c in 0..<cv.cols where cv.grid[r][c].isMine && !cv.grid[r][c].isRevealed && !cv.grid[r][c].isFlagged {
-                cv.toggleFlag(r, c)
-                cvFlagged += 1
-                if cvFlagged <= 5 {
-                    check(cv.grid[r][c].isGolden, "변환기: \(cvFlagged)번째 지뢰 → 황금")
-                } else {
-                    check(!cv.grid[r][c].isGolden, "변환기: 6번째 지뢰는 변환 안 됨(상한 5)")
-                    break cvLoop
-                }
+        // ── 자연 황금지뢰(솔로/대전): 보드에 1~2개 배치 + 깃발 발견 시 개당 보상(중복 없음) ──────────
+        print("\n[자연 황금지뢰] 솔로/대전 자연 배치 + 깃발 발견 보상")
+        let gm = GameModel()
+        var gmRewards = 0
+        gm.onGoldenMineFound = { gmRewards += 1 }
+        gm.startSolo(difficulty: .expert)
+        gm.reveal(0, 0)                        // 첫 클릭 → 지뢰 배치 + playing
+        var golds: [(Int, Int)] = []
+        for r in 0..<gm.rows {
+            for c in 0..<gm.cols where gm.grid[r][c].isGolden {
+                golds.append((r, c))
+                check(gm.grid[r][c].isMine, "자연 황금: 황금 칸은 반드시 지뢰")
             }
         }
-        check(goldRewards == 5, "변환기: 황금지뢰 보상 정확히 5회")
-        // 보유 0이면 발동 불가
-        let cvZero = 0
-        let cv0 = GameModel()
-        cv0.converterSupplier = { cvZero }
-        cv0.startSolo(difficulty: .beginner)
-        cv0.reveal(0, 0)
-        check(cv0.converterTickets == 0, "변환기: 보유 0 → 새 판 티켓 0")
-        check(!cv0.useConverter(), "변환기: 보유 0이면 발동 불가(false)")
+        check((1...2).contains(golds.count), "자연 황금: 솔로 보드에 1~2개 배치 (실제 \(golds.count))")
+        // 첫 황금지뢰를 깃발로 발견 → 보상 1회, 껐다 켜도 중복 없음
+        if let (gr, gc) = golds.first {
+            gm.toggleFlag(gr, gc)
+            check(gmRewards == 1, "자연 황금: 깃발 발견 시 보상 1회")
+            gm.toggleFlag(gr, gc); gm.toggleFlag(gr, gc)   // 해제 후 재깃발
+            check(gmRewards == 1, "자연 황금: 깃발 토글해도 중복 보상 없음")
+        } else {
+            check(false, "자연 황금: 발견할 황금지뢰가 없음")
+        }
 
         // ── 칭호 카탈로그 무결성(순수 데이터 — RankingStore/Firebase 미접근이라 init 시점에도 안전) ──
         print("\n[칭호 카탈로그]")

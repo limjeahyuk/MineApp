@@ -63,10 +63,7 @@ final class TreasureRaceViewModel: ObservableObject {
         // 자동깃발: 보유 인벤토리에서 채우고 쓸 때마다 영구 차감한다(startShared가 supplier를 읽는다).
         game.autoFlagSupplier = { RankingStore.shared.ownedFlags }
         game.onConsumeAutoFlag = { _ = RankingStore.shared.consumeFlag() }
-        // 변환기: 자동깃발과 동일 패턴. 활성 중 깃발로 찾은 지뢰를 황금지뢰로 바꾼다.
-        game.converterSupplier = { RankingStore.shared.ownedConverters }
-        game.onConsumeConverter = { _ = RankingStore.shared.consumeConverter() }
-        game.onGoldenMineFound = {   // 변환기로 만든 황금지뢰를 깃발로 발견하면 개당 코인 보상
+        game.onGoldenMineFound = {   // 황금지뢰를 깃발로 발견하면 개당 코인 보상
             RankingStore.shared.awardGoldenMine()
             Haptics.notify(.success)
         }

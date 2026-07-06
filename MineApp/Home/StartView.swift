@@ -377,34 +377,57 @@ struct StartView: View {
         .buttonStyle(.plain)
     }
 
-    /// 화면 맨 위 — 왼쪽 공지 종, 오른쪽 코인 칩.
+    /// 코인 칩 — 잔액을 보여주고, 누르면 충전 탭이 열린다.
+    private var coinChip: some View {
+        Button {
+            Haptics.tap()
+            shopInitialTab = .coins
+            showShop = true
+        } label: {
+            HStack(spacing: 7) {
+                GoldenMineIcon(size: 17)
+                Text(store.coins.formatted())
+                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                    .foregroundColor(Theme.text)
+                    .contentTransition(.numericText())
+                    .animation(.snappy, value: store.coins)
+                Image(systemName: "plus.circle.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(gold)
+            }
+            .padding(.leading, 14)
+            .padding(.trailing, 10)
+            .padding(.vertical, 8)
+            .background(Capsule().fill(Theme.fill)
+                .overlay(Capsule().stroke(gold.opacity(0.4), lineWidth: 1)))
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// 상점 버튼 — 누르면 뽑기 탭이 열린다. (코인 칩의 '+' 없이도 상점에 바로 들어갈 수 있게)
+    /// 공지 종과 같은 스타일(단색 원형 칩)로 맞춘다.
+    private var shopButton: some View {
+        Button {
+            Haptics.tap()
+            shopInitialTab = .gacha
+            showShop = true
+        } label: {
+            Image(systemName: "bag.fill")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundColor(Theme.text)
+                .frame(width: 34, height: 34)
+                .background(Circle().fill(Theme.fill))
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// 화면 맨 위 — 왼쪽 공지 종, 오른쪽 코인 칩 + 상점 버튼.
     private var topBar: some View {
-        HStack {
+        HStack(spacing: 8) {
             bellButton
             Spacer()
-            Button {
-                Haptics.tap()
-                shopInitialTab = .coins
-                showShop = true
-            } label: {
-                HStack(spacing: 7) {
-                    GoldenMineIcon(size: 17)
-                    Text(store.coins.formatted())
-                        .font(.system(size: 15, weight: .bold, design: .rounded))
-                        .foregroundColor(Theme.text)
-                        .contentTransition(.numericText())
-                        .animation(.snappy, value: store.coins)
-                    Image(systemName: "plus.circle.fill")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundColor(gold)
-                }
-                .padding(.leading, 14)
-                .padding(.trailing, 10)
-                .padding(.vertical, 8)
-                .background(Capsule().fill(Theme.fill)
-                    .overlay(Capsule().stroke(gold.opacity(0.4), lineWidth: 1)))
-            }
-            .buttonStyle(.plain)
+            coinChip
+            shopButton
         }
         .padding(.horizontal, 20)
         .padding(.top, 6)

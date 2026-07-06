@@ -86,7 +86,7 @@ struct Cell: Identifiable {
     var exploded = false        // 밟아서 터진 지뢰
     var adjacent = 0            // 주변 지뢰 수
     var flagOwner: FlagOwner?   // 공유 보드에서 이 깃발을 꽂은 사람(없으면 솔로/스피드)
-    var isGolden = false        // 황금지뢰 — 솔로에서만 배치되고, 깃발로 발견하면 코인 보상
+    var isGolden = false        // 황금지뢰 — 솔로·대전 보드에 자연 배치, 깃발로 발견하면 코인 보상
 }
 
 /// 게임 진행 상태
@@ -139,7 +139,7 @@ final class GameModel: ObservableObject {
     /// 솔로 스피드 클리어 시 호출 — 랭킹 기록용 (난이도, 클리어 시간 초). 레이스에서는 호출되지 않는다.
     var onSoloWin: ((Difficulty, Int) -> Void)?
 
-    /// 황금지뢰를 처음 깃발로 발견했을 때 호출 — 코인 보상용. 솔로에서만 발생한다.
+    /// 황금지뢰를 처음 깃발로 발견했을 때 호출 — 코인 보상용. 솔로·대전 모두에서 발생한다.
     var onGoldenMineFound: (() -> Void)?
 
     /// 새 판 시작 시 자동깃발 보유 수를 가져온다(상점 인벤토리 연결). 플레이어 게임만 주입,
@@ -147,11 +147,6 @@ final class GameModel: ObservableObject {
     var autoFlagSupplier: () -> Int = { 0 }
     /// 자동깃발 1개를 실제로 썼을 때 호출 — 상점 인벤토리에서 영구 차감용.
     var onConsumeAutoFlag: (() -> Void)?
-
-    /// 새 판 시작 시 변환기 보유 수를 가져온다(상점 인벤토리 연결). 미주입 시 0.
-    var converterSupplier: () -> Int = { 0 }
-    /// 변환기 1개를 실제로 발동했을 때 호출 — 상점 인벤토리에서 영구 차감용.
-    var onConsumeConverter: (() -> Void)?
 
     /// 이미 보상을 준 황금지뢰 칸(인덱스). 깃발을 껐다 켜도 중복 보상되지 않게 한다. 새 판마다 비운다.
     private var goldenAwarded: Set<Int> = []
@@ -168,19 +163,6 @@ final class GameModel: ObservableObject {
 
     /// 자동깃발(아이템) 남은 개수 — 솔로 전용, 새 판마다 난이도별로 리셋된다.
     @Published private(set) var autoFlagTickets: Int = 0
-
-    /// 변환기(아이템) 보유 수 — 도크 표시용. 새 판마다 보유 인벤토리에서 채운다.
-    @Published private(set) var converterTickets: Int = 0
-    /// 이번 변환기 발동에 남은 변환 횟수(0이면 비활성). 발동 시 `converterMaxConversions`로 채워진다.
-    private var converterRemaining = 0
-    /// 변환기 활성 만료 시각(발동 + 3초). 이 시각이 지나면 자동으로 비활성.
-    private var converterDeadline: Date?
-    /// 변환기 1회 발동에 황금으로 바꿀 수 있는 최대 지뢰 수.
-    static let converterMaxConversions = 5
-    /// 변환기 발동 후 유지 시간(초).
-    static let converterDuration: TimeInterval = 3
-    /// 변환기가 지금 활성인지 — 남은 변환 횟수가 있고 아직 만료 전.
-    var converterActive: Bool { converterRemaining > 0 && (converterDeadline.map { Date() < $0 } ?? false) }
 
     // 한 동작에서 새로 열린 칸을 모아 한 번에 내보내기 위한 버퍼
     private var pendingSafe: [Int] = []
@@ -278,8 +260,6 @@ final class GameModel: ObservableObject {
         minesPlaced = false
         resetReviveState()
         autoFlagTickets = min(autoFlagSupplier(), GachaItem.flag.perGameCap)   // 새 판 → 보유 인벤토리에서 한 판 상한까지 채운다
-        converterTickets = min(converterSupplier(), GachaItem.converter.perGameCap)   // 변환기도 한 판 상한(1)까지
-        converterRemaining = 0; converterDeadline = nil
         soloWinResult = nil     // 새 판이므로 이전 클리어 결과(팝업)는 지운다
         state = .ready
     }
@@ -339,8 +319,6 @@ final class GameModel: ObservableObject {
         // 지뢰 대결(공유): 시작 안전 영역의 열림도 양쪽이 같은 시드라 동일하다.
         minesPlaced = true
         autoFlagTickets = min(autoFlagSupplier(), GachaItem.flag.perGameCap)   // 대전·협동도 보유 인벤토리에서 한 판 상한까지(봇은 0)
-        converterTickets = min(converterSupplier(), GachaItem.converter.perGameCap)   // 변환기도 한 판 상한(1)까지(봇은 0)
-        converterRemaining = 0; converterDeadline = nil
         state = .playing
         startTimer()
     }
@@ -393,8 +371,6 @@ final class GameModel: ObservableObject {
         resetReviveState()
         didContinue = s.didContinue   // 부활 쓴 판이면 복원 후 클리어해도 기록 제외 유지
         autoFlagTickets = min(autoFlagSupplier(), GachaItem.flag.perGameCap)   // 복원 판도 보유 인벤토리 기준 한 판 상한까지
-        converterTickets = min(converterSupplier(), GachaItem.converter.perGameCap)   // 변환기도 한 판 상한(1)까지
-        converterRemaining = 0; converterDeadline = nil
         soloWinResult = nil
         let c = diff.cols
         grid = (0..<diff.rows).map { row in
@@ -542,38 +518,14 @@ final class GameModel: ObservableObject {
     }
 
     /// 황금지뢰를 깃발로 '발견'했을 때 한 번만 코인 보상 콜백을 부른다(깃발 토글로 중복되지 않게).
-    /// 변환기가 활성 중이면 아직 황금이 아닌 일반 지뢰도 황금으로 바꾼 뒤 같은 보상 흐름을 탄다.
-    /// (솔로엔 자연 생성 황금지뢰가 있고, 지뢰 대결 공유 보드는 변환기로 만든 황금지뢰만 생긴다.)
+    /// 솔로·대전 공유 보드 모두 자연 생성 황금지뢰가 있고, 깃발로 찾으면 개당 코인을 준다.
     private func claimGoldenIfNeeded(_ r: Int, _ c: Int) {
         guard inBounds(r, c) else { return }
-        var cell = grid[r][c]
-        guard cell.isMine, cell.isFlagged else { return }
-        // 변환기: 활성 중이고 아직 황금이 아니면 이 지뢰를 황금지뢰로 바꾼다(1회 발동 최대 5개).
-        if !cell.isGolden, converterActive {
-            grid[r][c].isGolden = true
-            cell.isGolden = true
-            converterRemaining -= 1
-            if converterRemaining == 0 { converterDeadline = nil }   // 상한 소진 → 즉시 종료
-        }
-        guard cell.isGolden else { return }
+        let cell = grid[r][c]
+        guard cell.isMine, cell.isFlagged, cell.isGolden else { return }
         let idx = r * cols + c
         guard goldenAwarded.insert(idx).inserted else { return }   // 이미 보상한 칸이면 무시
         onGoldenMineFound?()
-    }
-
-    // MARK: - 변환기(아이템)
-
-    /// 변환기 발동 — 보유가 있으면 1개 소비하고 3초간 활성화한다(한 판 1회, 최대 5개 변환).
-    /// 활성 중 깃발로 찾은 지뢰는 `claimGoldenIfNeeded`에서 황금지뢰로 바뀌며 개당 코인 보상을 준다.
-    /// 진행 중이고 보유가 있을 때만 발동한다. 발동하면 티켓 1개를 쓰고 true, 아니면 false.
-    @discardableResult
-    func useConverter() -> Bool {
-        guard state == .playing, converterTickets > 0 else { return false }
-        converterTickets -= 1
-        onConsumeConverter?()    // 보유 인벤토리에서도 1개 영구 차감
-        converterRemaining = Self.converterMaxConversions
-        converterDeadline = Date().addingTimeInterval(Self.converterDuration)
-        return true
     }
 
     // MARK: - 자동깃발(아이템)
@@ -649,13 +601,11 @@ final class GameModel: ObservableObject {
             grid[p / cols][p % cols].isMine = true
         }
 
-        // 황금지뢰: 솔로에서만, 깐 지뢰 중 1~2개를 무작위로 황금으로 지정한다.
-        // 같은 rng(시드)를 쓰므로 같은 판 코드면 황금 위치도 똑같이 재현된다.
-        if isSolo {
-            let goldenCount = min(minePositions.count, Int.random(in: 1...2, using: &rng))
-            for p in minePositions.shuffled(using: &rng).prefix(goldenCount) {
-                grid[p / cols][p % cols].isGolden = true
-            }
+        // 황금지뢰: 솔로·대전 모두, 깐 지뢰 중 1~2개를 무작위로 황금으로 지정한다.
+        // 같은 rng(시드)를 쓰므로 같은 판 코드(대전 공유 보드 포함)면 황금 위치도 똑같이 재현된다.
+        let goldenCount = min(minePositions.count, Int.random(in: 1...2, using: &rng))
+        for p in minePositions.shuffled(using: &rng).prefix(goldenCount) {
+            grid[p / cols][p % cols].isGolden = true
         }
 
         for r in 0..<rows {

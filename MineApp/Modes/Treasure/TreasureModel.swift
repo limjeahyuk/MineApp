@@ -17,7 +17,7 @@ final class TreasureModel: ObservableObject {
         var isMine = false
         var isRevealed = false
         var isFlagged = false
-        var isGolden = false    // 변환기로 황금지뢰가 된 칸(코인 보상 + 금색 깃발 표시)
+        var isGolden = false    // 황금지뢰 — 자연 배치, 깃발로 발견 시 코인 보상 + 금색 깃발 표시
         var exploded = false    // 밟아서 터진 지뢰
         var adjacent = 0
         var isTreasure = false
@@ -47,11 +47,7 @@ final class TreasureModel: ObservableObject {
     var autoFlagSupplier: () -> Int = { 0 }
     /// 자동깃발 1개를 실제로 썼을 때 호출 — 상점 인벤토리에서 영구 차감용.
     var onConsumeAutoFlag: (() -> Void)?
-    /// 새 판 시작 시 변환기 보유 수를 가져온다(상점 인벤토리 연결). 미주입 시 0.
-    var converterSupplier: () -> Int = { 0 }
-    /// 변환기 1개를 실제로 발동했을 때 호출 — 상점 인벤토리에서 영구 차감용.
-    var onConsumeConverter: (() -> Void)?
-    /// 변환기로 만든 황금지뢰를 깃발로 발견했을 때 호출 — 개당 코인 보상용(보물찾기에서도 보상한다).
+    /// 황금지뢰를 깃발로 발견했을 때 호출 — 개당 코인 보상용(보물찾기에서도 보상한다).
     var onGoldenMineFound: (() -> Void)?
 
     @Published private(set) var grid: [[TCell]] = []
@@ -63,11 +59,7 @@ final class TreasureModel: ObservableObject {
     static let maxMineHits = 5
     @Published private(set) var revealedCount = 0
     @Published private(set) var autoFlagTickets = 0    // 자동깃발 아이템 남은 횟수(보유 인벤토리에서 채움)
-    @Published private(set) var converterTickets = 0   // 변환기 아이템 남은 횟수(보유 인벤토리에서 채움)
-    private var converterRemaining = 0                 // 이번 발동에 남은 변환 횟수(0이면 비활성)
-    private var converterDeadline: Date?               // 활성 만료 시각(발동 + 3초)
-    /// 변환기가 지금 활성인지 — 남은 변환 횟수가 있고 아직 만료 전.
-    var converterActive: Bool { converterRemaining > 0 && (converterDeadline.map { Date() < $0 } ?? false) }
+    private var goldenAwarded: Set<Int> = []           // 이미 코인 보상을 준 황금지뢰 칸(깃발 토글 중복 방지). 새 판마다 비운다.
     /// 지뢰를 밟은 칸의 폭발 효과 — 잠시 뒤 자동으로 사라진다. 뷰가 이 목록을 그린다.
     @Published private(set) var blasts: [Blast] = []
 
@@ -145,8 +137,7 @@ final class TreasureModel: ObservableObject {
         failedByMines = false
         revealedCount = 0
         autoFlagTickets = min(autoFlagSupplier(), GachaItem.flag.perGameCap)   // 새 판 → 보유 인벤토리에서 한 판 상한까지
-        converterTickets = min(converterSupplier(), GachaItem.converter.perGameCap)  // 변환기도 한 판 상한(1)까지
-        converterRemaining = 0; converterDeadline = nil
+        goldenAwarded.removeAll(keepingCapacity: true)
         blasts.removeAll()
         stunned = false
         pendingSafe.removeAll(); pendingExploded.removeAll()
@@ -177,6 +168,7 @@ final class TreasureModel: ObservableObject {
         }
 
         // 2) 지뢰 배치: 통로·보물·시작 안전영역 제외, 중앙에 가까울수록 확률↑
+        var minePositions: [Int] = []
         for r in 0..<size {
             for cc in 0..<size {
                 if g[r][cc].onPath || g[r][cc].isTreasure { continue }
@@ -184,9 +176,18 @@ final class TreasureModel: ObservableObject {
                 if twoStarts && abs(r - (size - 1)) <= 1 && abs(cc - (size - 1)) <= 1 { continue }   // 우하단 안전영역
                 if Double.random(in: 0..<1, using: &rng) < mineProbability(r, cc) {
                     g[r][cc].isMine = true
+                    minePositions.append(r * size + cc)
                 }
             }
         }
+
+        // 2-b) 황금지뢰: 깐 지뢰 중 3~6개를 무작위로 황금으로 지정한다(깃발로 발견 시 개당 코인).
+        // 공유 보드도 양쪽이 같은 시드/rng라 개수·위치가 동일하게 재현된다(공정).
+        let goldenCount = min(minePositions.count, Int.random(in: 3...6, using: &rng))
+        for idx in minePositions.shuffled(using: &rng).prefix(goldenCount) {
+            g[idx / size][idx % size].isGolden = true
+        }
+
         grid = g
         recomputeAllAdjacency()
     }
@@ -289,7 +290,7 @@ final class TreasureModel: ObservableObject {
             guard isFrontier(r, c) else { return }
         }
         grid[r][c].isFlagged.toggle()
-        if grid[r][c].isFlagged { convertIfActive(r, c) }   // 변환기 활성 중이면 이 지뢰를 황금지뢰로
+        if grid[r][c].isFlagged { claimGoldenIfNeeded(r, c) }   // 황금지뢰를 깃발로 발견 → 코인 보상 1회
         Haptics.flagTap()
     }
 
@@ -320,34 +321,20 @@ final class TreasureModel: ObservableObject {
         onConsumeAutoFlag?()    // 보유 인벤토리에서도 1개 영구 차감
         for (nr, nc) in toFlag {
             grid[nr][nc].isFlagged = true
-            convertIfActive(nr, nc)             // 변환기 활성 중이면 이 지뢰를 황금지뢰로
+            claimGoldenIfNeeded(nr, nc)         // 황금지뢰를 깃발로 덮어도 발견 보상
         }
         Haptics.tap()
         return true
     }
 
-    // MARK: - 변환기(아이템)
+    // MARK: - 황금지뢰 발견 보상
 
-    /// 변환기 발동 — 보유가 있으면 1개 소비하고 3초간 활성화한다(한 판 1회, 최대 5개 변환).
-    /// 활성 중 깃발로 찾은 지뢰는 `convertIfActive`에서 황금지뢰로 바뀌며 개당 코인 보상을 준다.
-    @discardableResult
-    func useConverter() -> Bool {
-        guard state == .playing, !stunned, converterTickets > 0 else { return false }
-        converterTickets -= 1
-        onConsumeConverter?()    // 보유 인벤토리에서도 1개 영구 차감
-        converterRemaining = GameModel.converterMaxConversions
-        converterDeadline = Date().addingTimeInterval(GameModel.converterDuration)
-        return true
-    }
-
-    /// 변환기가 활성 중이면 방금 깃발이 꽂힌 '진짜 지뢰'를 황금지뢰로 바꾸고 코인 보상을 준다(1회 최대 5개).
-    private func convertIfActive(_ r: Int, _ c: Int) {
-        guard converterActive, inBounds(r, c) else { return }
+    /// 황금지뢰를 깃발로 '발견'했을 때 칸당 한 번만 코인 보상 콜백을 부른다(깃발 토글 중복 방지).
+    private func claimGoldenIfNeeded(_ r: Int, _ c: Int) {
+        guard inBounds(r, c) else { return }
         let cell = grid[r][c]
-        guard cell.isMine, cell.isFlagged, !cell.isGolden else { return }
-        grid[r][c].isGolden = true
-        converterRemaining -= 1
-        if converterRemaining == 0 { converterDeadline = nil }   // 상한 소진 → 즉시 종료
+        guard cell.isGolden, cell.isMine, cell.isFlagged else { return }
+        guard goldenAwarded.insert(r * size + c).inserted else { return }   // 이미 보상한 칸이면 무시
         onGoldenMineFound?()
     }
 
@@ -355,7 +342,6 @@ final class TreasureModel: ObservableObject {
     /// init이 supplier 주입 전에 새 판을 만들기 때문에, 솔로 뷰가 주입 직후 1회 호출해 동기화한다.
     func loadAutoFlagSupply() {
         autoFlagTickets = min(autoFlagSupplier(), GachaItem.flag.perGameCap)
-        converterTickets = min(converterSupplier(), GachaItem.converter.perGameCap)   // 변환기도 같은 타이밍에 채운다
     }
 
     /// 탭 한 번 — 닫힌 칸이면 열기, 열린 숫자면 코드(주변 일괄 열기).

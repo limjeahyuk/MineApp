@@ -64,10 +64,6 @@ final class RankingStore: ObservableObject {
     /// 자동깃발과 같은 방식이지만 협동 모드 전용이라 다른 곳에서는 소비되지 않는다. UserDefaults + (연동 시) 클라우드 백업.
     @Published private(set) var ownedMegaphones: Int = 0
 
-    /// 보유 변환기(아이템) 수 — 발동 후 3초간 깃발로 찾은 지뢰를 황금지뢰로 바꾼다(모든 모드 공용).
-    /// 시작 지급 없이 뽑기로만 얻는다. UserDefaults + (연동 시) 클라우드 백업.
-    @Published private(set) var ownedConverters: Int = 0
-
     /// 구매한 색상 테마(스킨) id 집합. 기본 테마(classic)는 항상 포함된다.
     /// 코인으로 구매하는 영구 자산이라 아이템과 같은 방식으로 UserDefaults + (연동 시) 클라우드 백업한다.
     @Published private(set) var ownedThemeIDs: Set<String> = ["classic"]
@@ -154,7 +150,6 @@ final class RankingStore: ObservableObject {
         static let starterFlagsGranted = "shop.starterFlagsGranted"   // 시작 자동깃발 1회 지급 여부
         static let ownedMegaphones  = "shop.ownedMegaphones"
         static let starterMegaphonesGranted = "shop.starterMegaphonesGranted"   // 시작 확성기 1회 지급 여부
-        static let ownedConverters  = "shop.ownedConverters"   // 보유 변환기 수(시작 지급 없음)
         static let ownedThemes      = "shop.ownedThemes"       // 구매한 색상 테마 id 목록
         static let unlockedTitles   = "titles.unlocked"       // 보유 칭호 id 목록
         static let equippedTitle    = "titles.equipped"       // 장착 칭호 id("" = 미착용)
@@ -213,7 +208,6 @@ final class RankingStore: ObservableObject {
             defaults.set(ownedMegaphones, forKey: Keys.ownedMegaphones)
             defaults.set(true, forKey: Keys.starterMegaphonesGranted)
         }
-        ownedConverters = defaults.integer(forKey: Keys.ownedConverters)   // 변환기: 시작 지급 없이 뽑기로만 획득
         // 색상 테마: 저장된 구매 목록 + 기본(classic)은 항상 포함.
         ownedThemeIDs = Set(defaults.stringArray(forKey: Keys.ownedThemes) ?? []).union(["classic"])
         // 칭호: 저장된 보유 목록 + 스타터는 항상 포함. 장착은 ""이면 미착용.
@@ -397,9 +391,6 @@ final class RankingStore: ObservableObject {
         case .megaphone:
             ownedMegaphones += count
             defaults.set(ownedMegaphones, forKey: Keys.ownedMegaphones)
-        case .converter:
-            ownedConverters += count
-            defaults.set(ownedConverters, forKey: Keys.ownedConverters)
         }
     }
 
@@ -423,15 +414,6 @@ final class RankingStore: ObservableObject {
         return true
     }
 
-    /// 변환기 1개 소비(게임에서 발동). 보유가 있으면 차감·저장·백업 후 true, 없으면 false.
-    @discardableResult
-    func consumeConverter() -> Bool {
-        guard ownedConverters > 0 else { return false }
-        ownedConverters -= 1
-        defaults.set(ownedConverters, forKey: Keys.ownedConverters)
-        backupIfLinked()
-        return true
-    }
 
     // MARK: - 색상 테마(스킨) 구매
 
@@ -784,7 +766,6 @@ final class RankingStore: ObservableObject {
             coins: coins,
             ownedFlags: ownedFlags,
             ownedMegaphones: ownedMegaphones,
-            ownedConverters: ownedConverters,
             ownedThemeIDs: Array(ownedThemeIDs),
             touchBest: touchBest,
             unlockedTitleIDs: Array(unlockedTitleIDs),
@@ -837,7 +818,6 @@ final class RankingStore: ObservableObject {
             coins      = max(coins, remote.coins)
             ownedFlags = max(ownedFlags, remote.ownedFlags)
             ownedMegaphones = max(ownedMegaphones, remote.ownedMegaphones)
-            ownedConverters = max(ownedConverters, remote.ownedConverters)
         } else {
             raceWins   += remote.raceWins
             raceLosses += remote.raceLosses
@@ -845,7 +825,6 @@ final class RankingStore: ObservableObject {
             coins      += remote.coins
             ownedFlags += remote.ownedFlags
             ownedMegaphones += remote.ownedMegaphones
-            ownedConverters += remote.ownedConverters
         }
         defaults.set(raceWins, forKey: Keys.wins)
         defaults.set(raceLosses, forKey: Keys.losses)
@@ -853,7 +832,6 @@ final class RankingStore: ObservableObject {
         defaults.set(coins, forKey: Keys.coins)
         defaults.set(ownedFlags, forKey: Keys.ownedFlags)
         defaults.set(ownedMegaphones, forKey: Keys.ownedMegaphones)
-        defaults.set(ownedConverters, forKey: Keys.ownedConverters)
 
         // 색상 테마: 영구 해금이므로 기기와 무관하게 합집합(어느 쪽에서 산 것도 잃지 않게). classic은 항상 포함.
         ownedThemeIDs.formUnion(remote.ownedThemeIDs)
@@ -953,8 +931,6 @@ final class RankingStore: ObservableObject {
         ownedMegaphones = Self.startingMegaphones
         defaults.set(ownedMegaphones, forKey: Keys.ownedMegaphones)
         defaults.set(true, forKey: Keys.starterMegaphonesGranted)
-        ownedConverters = 0
-        defaults.set(0, forKey: Keys.ownedConverters)
         // 색상 테마: 기본만 남기고 적용 테마도 클래식으로 되돌린다.
         ownedThemeIDs = ["classic"]
         persistThemes()
@@ -1129,7 +1105,6 @@ struct UserBackupData {
     var coins: Int
     var ownedFlags: Int            // 보유 자동깃발 수.
     var ownedMegaphones: Int       // 보유 확성기 수(‘너에게 닿기를’ 전용).
-    var ownedConverters: Int       // 보유 변환기 수(모든 모드 공용).
     var ownedThemeIDs: [String]    // 구매한 색상 테마 id 목록.
     var touchBest: Int?            // "너에게 닿기를"(협동) 최고 기록(초). 없으면 nil.
     var unlockedTitleIDs: [String] // 보유(해금·구매)한 칭호 id 목록.
@@ -1170,7 +1145,6 @@ final class UserBackupService {
                 "coins": data.coins,
                 "ownedFlags": data.ownedFlags,
                 "ownedMegaphones": data.ownedMegaphones,
-                "ownedConverters": data.ownedConverters,
                 "ownedThemeIDs": data.ownedThemeIDs,
                 "touchBest": data.touchBest ?? 0,   // 0 = 미기록(로드 시 nil로 환원)
                 "unlockedTitleIDs": data.unlockedTitleIDs,
@@ -1218,7 +1192,6 @@ final class UserBackupService {
                 coins: (d["coins"] as? NSNumber)?.intValue ?? 0,
                 ownedFlags: (d["ownedFlags"] as? NSNumber)?.intValue ?? 0,
                 ownedMegaphones: (d["ownedMegaphones"] as? NSNumber)?.intValue ?? 0,
-                ownedConverters: (d["ownedConverters"] as? NSNumber)?.intValue ?? 0,
                 ownedThemeIDs: d["ownedThemeIDs"] as? [String] ?? ["classic"],
                 touchBest: touch > 0 ? touch : nil,
                 unlockedTitleIDs: d["unlockedTitleIDs"] as? [String] ?? [],

@@ -137,7 +137,7 @@ struct TreasureBoardView: View {
             }
         } else if d.isFlagged {
             if d.isGolden {
-                Image(systemName: "flag.fill")                         // 변환기로 만든 황금지뢰 — 금색 깃발
+                Image(systemName: "flag.fill")                         // 황금지뢰 — 금색 깃발
                     .font(.system(size: cell * 0.5, weight: .black))
                     .foregroundColor(gold)
                     .shadow(color: gold.opacity(0.7), radius: cell * 0.06)
