@@ -2,13 +2,13 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<!-- 앱이 광고(IDFA)를 위해 추적을 사용함 -->
+	<!-- 앱 1차 코드 자체는 추적하지 않음. 추적(IDFA)은 AdMob SDK가 수행하며
+	     GoogleMobileAds SDK의 자체 PrivacyInfo.xcprivacy가 이를 선언함.
+	     ※ NSPrivacyTracking을 true로 두면 NSPrivacyTrackingDomains에 도메인을 1개 이상
+	       반드시 적어야 하므로(Apple 규칙), 앱 레벨은 false + 빈 도메인으로 둔다. -->
 	<key>NSPrivacyTracking</key>
-	<true/>
+	<false/>
 
-	<!-- 앱 자체 코드가 직접 접속하는 추적 도메인 목록.
-	     AdMob/Firebase SDK는 각자의 PrivacyInfo.xcprivacy에서 자신의 추적 도메인을 선언하므로
-	     여기는 1차(앱) 코드 기준으로 비워 둠. -->
 	<key>NSPrivacyTrackingDomains</key>
 	<array/>
 

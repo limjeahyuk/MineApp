@@ -281,8 +281,13 @@ final class TreasureModel: ObservableObject {
     }
 
     func toggleFlag(_ r: Int, _ c: Int) {
-        guard state == .playing, inBounds(r, c) else { return }
-        guard !grid[r][c].isRevealed else { return }   // 닫힌 칸이면 어디든 깃발 가능(표시용)
+        guard state == .playing, !stunned, inBounds(r, c) else { return }
+        guard !grid[r][c].isRevealed else { return }
+        // 열기와 마찬가지로 '내 주변(프런티어)'에만 깃발을 꽂을 수 있다(멀리 찍기 방지).
+        // 단, 이미 꽂아둔 깃발 해제는 어디서든 허용한다.
+        if !grid[r][c].isFlagged {
+            guard isFrontier(r, c) else { return }
+        }
         grid[r][c].isFlagged.toggle()
         if grid[r][c].isFlagged { convertIfActive(r, c) }   // 변환기 활성 중이면 이 지뢰를 황금지뢰로
         Haptics.flagTap()

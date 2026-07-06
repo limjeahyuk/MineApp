@@ -11,6 +11,7 @@ struct MultiplayerView: View {
     // 자동깃발(아이템) 발동 대기 — 켜지면 숫자 칸 탭이 자동깃발로 간다.
     @State private var probing = false
     @State private var converterActive = false   // 변환기 발동 후 3초간 활성(도크 강조용)
+    @Environment(\.scenePhase) private var scenePhase   // 백그라운드 동안 자리비움을 세지 않기 위함
     let mode: RaceMode
     let onClose: () -> Void
 
@@ -96,6 +97,10 @@ struct MultiplayerView: View {
         // 레이스가 아니면(검색·종료·재매칭) 자동깃발 발동 대기를 해제한다.
         .onChange(of: vm.flow) { _, flow in
             if flow != .racing { probing = false }
+        }
+        // 백그라운드(전화·알림)에 있던 시간은 자리비움으로 세지 않는다 → 돌아와도 즉시 항복 안 됨.
+        .onChange(of: scenePhase) { _, phase in
+            vm.setSceneActive(phase == .active)
         }
         // 코드로 참가는 매칭 전 난이도를 모르므로, 매칭되면 보드 방향을 맞춘다.
         .onChange(of: vm.match?.difficulty) { _, diff in
@@ -482,7 +487,7 @@ struct MultiplayerView: View {
                     Text("자리를 비우셨나요?")
                         .font(.system(size: 14, weight: .bold))
                         .foregroundColor(.white)
-                    Text("\(afkTimeText(vm.afkRemaining)) 후 항복 처리됩니다")
+                    Text("\(afkTimeText(vm.afkRemaining)) 후 항복 · 탭하면 계속하기")
                         .font(.system(size: 12))
                         .foregroundColor(.white.opacity(0.9))
                 }
@@ -495,6 +500,8 @@ struct MultiplayerView: View {
                     .fill(Color(red: 0.55, green: 0.25, blue: 0.10))
                     .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.yellow.opacity(0.6), lineWidth: 1))
             )
+            .contentShape(Rectangle())
+            .onTapGesture { Haptics.tap(); vm.stayActive() }   // 보드를 안 건드려도 "계속하기"로 항복 취소
             .padding(.horizontal, 16)
             .padding(.top, 8)
             Spacer()

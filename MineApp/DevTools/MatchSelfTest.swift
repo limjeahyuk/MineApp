@@ -14,8 +14,9 @@ enum MatchSelfTest {
     /// 호스트/게스트 두 인스턴스로 실제 매칭 라운드트립을 검증한다.
     static func run() async {
         NSLog("MATCHTEST: ── 시작 ──")
-        let host = FirebaseMatchService()
-        let guest = FirebaseMatchService()
+        // 한 기기에서 두 인스턴스로 매칭을 흉내내므로, 서로 다른 기기 ID를 명시해야 자기방 회피에 안 걸린다.
+        let host = FirebaseMatchService(deviceIdOverride: "selftest_host_\(UUID().uuidString.prefix(6))")
+        let guest = FirebaseMatchService(deviceIdOverride: "selftest_guest_\(UUID().uuidString.prefix(6))")
 
         // 1) 호스트가 방을 만들고 코드를 발급
         var code: String?

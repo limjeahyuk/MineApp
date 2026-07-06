@@ -308,6 +308,18 @@ final class RaceViewModel: ObservableObject {
         if afkWarning { afkWarning = false }
     }
 
+    /// 자리비움 경고에서 "계속하기"를 눌렀을 때 — 자리비움 시계를 리셋한다(부당한 자동 항복 방지).
+    func stayActive() { registerActivity() }
+
+    /// 앱이 백그라운드↔포그라운드로 전환될 때 호출.
+    /// 백그라운드(전화·알림 등)에 있던 시간을 자리비움으로 세지 않아, 잠깐 나갔다 돌아와도 즉시 항복되지 않게 한다.
+    /// - 나갈 때: 자리비움 타이머 정지(백그라운드에선 항복 카운트 안 함).
+    /// - 돌아올 때: 레이스 중이면 자리비움 시계를 새로(now부터) 다시 시작.
+    func setSceneActive(_ active: Bool) {
+        guard flow == .racing, result == nil else { return }
+        if active { startAfkTimer() } else { stopAfkTimer() }
+    }
+
     private func checkAfk() {
         guard flow == .racing, result == nil else { stopAfkTimer(); return }
         let idle = Date().timeIntervalSince(lastActivity)

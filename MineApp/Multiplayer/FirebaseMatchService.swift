@@ -32,7 +32,9 @@ final class FirebaseMatchService: MatchService {
 
     // 콘솔에서 만든 데이터베이스 ID가 "(default)"가 아니라 "mineappdatabase"이므로 명시한다.
     private let db = Firestore.firestore(database: "mineappdatabase")
-    private let myId = UUID().uuidString
+    // 기기 고유 ID(영구). 인스턴스마다 랜덤이면, 방금 나간 내 대기방(삭제 전파 전)을 "남의 방"으로
+    // 착각해 다시 점유(내 방에 내가 들어감 → 상대 없이 혼자)한다. 영구 ID면 claim의 hostId!=myId가 막는다.
+    private let myId: String
     // 환경설정에서 정한 사용자 닉네임을 상대에게 보여준다(랜덤 이름이 아니라).
     private let myName = RankingStore.shared.nickname
     // 내가 장착한 칭호 — 상대 화면의 내 닉네임 밑에 배지로 보인다. 미착용이면 "".
@@ -64,8 +66,10 @@ final class FirebaseMatchService: MatchService {
     /// 같은 `matches` 컬렉션을 쓰되 claim에서 kind가 다른 방은 건너뛴다.
     private let kind: String
 
-    init(kind: String = "mine") {
+    init(kind: String = "mine", deviceIdOverride: String? = nil) {
         self.kind = kind
+        // 실제 사용: 영구 기기 ID. 테스트(한 기기에서 호스트/게스트 2개)만 override로 서로 다른 ID를 준다.
+        self.myId = deviceIdOverride ?? RankingStore.shared.deviceId
     }
 
     // MARK: - 인증
@@ -108,11 +112,20 @@ final class FirebaseMatchService: MatchService {
             .getDocuments()
         for doc in waiting.documents {
             if let hostRoom, doc.documentID <= hostRoom.documentID { continue }   // 타이브레이커
+            if isStale(doc) { continue }                                          // 유령(상대 없는 오래된) 방 회피
             if let info = try await claim(doc, desiredRule: rule) {
                 return (info, db.collection("matches").document(doc.documentID))
             }
         }
         return nil
+    }
+
+    /// 오래 방치된 대기방(호스트가 강제종료 등으로 사라진 유령 방)인지.
+    /// 랜덤매칭 대기방은 90초면 호스트가 스스로 삭제하므로, 그보다 넉넉한 180초를 넘긴 방은 유령으로 본다.
+    /// createdAt이 아직 서버에 안 찍혔으면(방금 생성) 최신으로 간주해 거르지 않는다.
+    private func isStale(_ doc: QueryDocumentSnapshot) -> Bool {
+        guard let ts = doc.get("createdAt") as? Timestamp else { return false }
+        return Date().timeIntervalSince(ts.dateValue()) > 180
     }
 
     // MARK: - 방 코드(친구 초대)
