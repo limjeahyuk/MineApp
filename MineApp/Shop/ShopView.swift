@@ -166,6 +166,7 @@ struct ShopView: View {
         }
         .onAppear {
             store.refreshDailyRewards()                       // 날짜가 지났으면 오늘 광고 횟수 리셋
+            RewardedAdManager.shared.load()                   // 광고 미리 준비(만료·이전 실패 대비) — 버튼 누를 때쯤 차 있도록
         }
         .onDisappear { spinTask?.cancel(); spinning = false }   // 슬롯 도는 중 닫혀도 안전하게 정리
         // 보상형 광고(시뮬레이션) — 끝까지 보면 코인 지급.

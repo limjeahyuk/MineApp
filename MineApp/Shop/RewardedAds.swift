@@ -41,12 +41,20 @@ final class RewardedAdManager: NSObject {
     #if canImport(GoogleMobileAds)
     private var rewardedAd: RewardedAd?
     private var isLoading = false
+    private var loadedAt: Date?                       // 만료 판단용 (AdMob 보상형은 로드 후 ~1시간 유효)
+    private var retryDelay: TimeInterval = 5          // 로드 실패 시 지수 백오프(5s→10s→…→최대 5분)
+
+    /// 로드한 지 55분이 지나 만료로 취급해야 하는지. (만료 광고는 표시가 조용히 실패한다)
+    private var isExpired: Bool {
+        guard let loadedAt else { return false }
+        return Date().timeIntervalSince(loadedAt) > 55 * 60
+    }
     #endif
 
     /// 광고가 노출 준비됐는지.
     var isReady: Bool {
         #if canImport(GoogleMobileAds)
-        return rewardedAd != nil
+        return rewardedAd != nil && !isExpired
         #else
         return false
         #endif
@@ -68,17 +76,32 @@ final class RewardedAdManager: NSObject {
     }
 
     /// 다음 노출을 위해 광고를 미리 로드한다(이미 있거나 로딩 중이면 무시).
+    /// 실패하면 지수 백오프로 자동 재시도한다 — 노필·네트워크 오류가 나도 결국 준비되도록.
     func load() {
         #if canImport(GoogleMobileAds)
+        // 만료된 광고는 버리고 새로 받는다.
+        if rewardedAd != nil, isExpired {
+            print("[AdDiag] load(): 보유 광고 만료(55분 경과) → 폐기 후 재로드")
+            rewardedAd = nil
+            loadedAt = nil
+        }
         guard rewardedAd == nil, !isLoading else { return }
         isLoading = true
         Task { @MainActor in
             do {
                 print("[AdDiag] load(): 광고 요청 시작 unit=\(adUnitID)")
                 rewardedAd = try await RewardedAd.load(with: adUnitID, request: Request())
+                loadedAt = Date()
+                retryDelay = 5   // 성공 → 백오프 초기화
                 print("[AdDiag] load(): 광고 로드 성공 ✅")
             } catch {
-                print("[AdDiag] load(): 광고 로드 실패 ❌ \(error.localizedDescription)")
+                let delay = retryDelay
+                retryDelay = min(retryDelay * 2, 300)
+                print("[AdDiag] load(): 광고 로드 실패 ❌ \(error.localizedDescription) → \(Int(delay))초 후 재시도")
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .seconds(delay))
+                    self?.load()
+                }
             }
             isLoading = false
         }
@@ -92,7 +115,15 @@ final class RewardedAdManager: NSObject {
     func present(onReward: @escaping () -> Void) -> Bool {
         #if canImport(GoogleMobileAds)
         guard let ad = rewardedAd else {
-            print("[AdDiag] present(): 광고 미준비(rewardedAd=nil) → 폴백(false)")
+            print("[AdDiag] present(): 광고 미준비(rewardedAd=nil) → 재로드 킥 + 폴백(false)")
+            load()   // 다음 시도를 위해 즉시 재로드
+            return false
+        }
+        if isExpired {
+            print("[AdDiag] present(): 보유 광고 만료 → 폐기·재로드 + 폴백(false)")
+            rewardedAd = nil
+            loadedAt = nil
+            load()
             return false
         }
         guard let rootVC = Self.rootViewController else {
