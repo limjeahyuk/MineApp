@@ -85,6 +85,10 @@ final class RankingStore: ObservableObject {
     @Published private(set) var bestWinStreak: Int = 0
     /// 협동("너에게 닿기를") 누적 성공 횟수.
     @Published private(set) var touchClears: Int = 0
+    /// 아이템(자동깃발)을 하나도 쓰지 않고 고급을 솔로 클리어한 누적 횟수. '고급 무결점' 칭호 판정용.
+    @Published private(set) var noItemExpertClears: Int = 0
+    /// 아이템(자동깃발)을 하나도 쓰지 않고 최고급을 솔로 클리어한 누적 횟수. '최고급 무결점' 칭호 판정용.
+    @Published private(set) var noItemUltimateClears: Int = 0
     /// 현재 진행 중인 연승(파생값) — bestWinStreak 계산용. 저장하지만 클라우드 백업은 안 한다.
     private var currentWinStreak: Int = 0
 
@@ -159,6 +163,8 @@ final class RankingStore: ObservableObject {
         static let bestWinStreak    = "stats.bestWinStreak"
         static let currentWinStreak = "stats.currentWinStreak"
         static let touchClears      = "stats.touchClears"
+        static let noItemExpertClears   = "stats.noItemExpertClears"
+        static let noItemUltimateClears = "stats.noItemUltimateClears"
         static let dailyDay         = "daily.day"        // 일일 도전과제 오늘 날짜 키(바뀌면 진행/수령 리셋)
         static let dailyProgress    = "daily.progress"   // [kind.rawValue: 오늘 진행값]
         static let dailyClaimed     = "daily.claimed"    // 오늘 수령 완료한 kind 목록
@@ -221,6 +227,8 @@ final class RankingStore: ObservableObject {
         bestWinStreak    = defaults.integer(forKey: Keys.bestWinStreak)
         currentWinStreak = defaults.integer(forKey: Keys.currentWinStreak)
         touchClears      = defaults.integer(forKey: Keys.touchClears)
+        noItemExpertClears   = defaults.integer(forKey: Keys.noItemExpertClears)
+        noItemUltimateClears = defaults.integer(forKey: Keys.noItemUltimateClears)
         adsWatchedToday = defaults.integer(forKey: Keys.adsWatchedToday)
         adRewardDay     = defaults.string(forKey: Keys.adRewardDay) ?? ""
         rollOverAdDayIfNeeded()   // 마지막 시청 이후 날짜가 지났으면 오늘 횟수를 리셋
@@ -494,6 +502,9 @@ final class RankingStore: ObservableObject {
         case .raceWins(let n):                                       return (min(raceWins, n), n, raceWins >= n)
         case .winStreak(let n):                                      return (min(bestWinStreak, n), n, bestWinStreak >= n)
         case .touchClears(let n):                                    return (min(touchClears, n), n, touchClears >= n)
+        case .noItemClear(let d, let n):
+            let c = (d == .ultimate) ? noItemUltimateClears : noItemExpertClears
+            return (min(c, n), n, c >= n)
         case .touchUnder(let sec):
             let done = (touchBest.map { $0 <= sec }) ?? false;       return (done ? sec : 0, sec, done)
         case .goldenMines(let n):                                    return (min(goldenMinesFound, n), n, goldenMinesFound >= n)
@@ -663,6 +674,23 @@ final class RankingStore: ObservableObject {
         return isBest
     }
 
+    /// 아이템(자동깃발)을 하나도 쓰지 않고 고급/최고급을 솔로 클리어했을 때 호출 — 난이도별 누적 카운터를 올리고 업적을 갱신한다.
+    /// 초급·중급은 대상이 아니다(난이도로 방어). 기본(솔로) 모드에서만 호출된다.
+    func recordNoItemHardClear(_ d: Difficulty) {
+        switch d {
+        case .expert:
+            noItemExpertClears += 1
+            defaults.set(noItemExpertClears, forKey: Keys.noItemExpertClears)
+        case .ultimate:
+            noItemUltimateClears += 1
+            defaults.set(noItemUltimateClears, forKey: Keys.noItemUltimateClears)
+        case .beginner, .intermediate:
+            return   // 대상 아님
+        }
+        refreshAchievements()
+        backupIfLinked()
+    }
+
     // MARK: - Game Center 업적/동기화 (자체 랭킹과 병행)
 
     /// 솔로 클리어 관련 업적 보고 — 첫 클리어, 모든 난이도 클리어.
@@ -775,6 +803,8 @@ final class RankingStore: ObservableObject {
             gachaJackpots: gachaJackpots,
             bestWinStreak: bestWinStreak,
             touchClears: touchClears,
+            noItemExpertClears: noItemExpertClears,
+            noItemUltimateClears: noItemUltimateClears,
             lastSyncedDeviceId: deviceId)
         await backup.save(uid: uid, data: snapshot)
     }
@@ -853,11 +883,15 @@ final class RankingStore: ObservableObject {
             gachaDraws       = max(gachaDraws, remote.gachaDraws)
             gachaJackpots    = max(gachaJackpots, remote.gachaJackpots)
             touchClears      = max(touchClears, remote.touchClears)
+            noItemExpertClears   = max(noItemExpertClears, remote.noItemExpertClears)
+            noItemUltimateClears = max(noItemUltimateClears, remote.noItemUltimateClears)
         } else {
             goldenMinesFound += remote.goldenMinesFound
             gachaDraws       += remote.gachaDraws
             gachaJackpots    += remote.gachaJackpots
             touchClears      += remote.touchClears
+            noItemExpertClears   += remote.noItemExpertClears
+            noItemUltimateClears += remote.noItemUltimateClears
         }
         bestWinStreak = max(bestWinStreak, remote.bestWinStreak)
         defaults.set(goldenMinesFound, forKey: Keys.goldenMinesFound)
@@ -865,6 +899,8 @@ final class RankingStore: ObservableObject {
         defaults.set(gachaJackpots, forKey: Keys.gachaJackpots)
         defaults.set(bestWinStreak, forKey: Keys.bestWinStreak)
         defaults.set(touchClears, forKey: Keys.touchClears)
+        defaults.set(noItemExpertClears, forKey: Keys.noItemExpertClears)
+        defaults.set(noItemUltimateClears, forKey: Keys.noItemUltimateClears)
 
         // 협동 최고 기록: 기기와 무관하게 "더 빠른(작은) 쪽"을 남긴다(기록은 합산이 아니라 최선값).
         if let remoteTouch = remote.touchBest {
@@ -947,6 +983,8 @@ final class RankingStore: ObservableObject {
         bestWinStreak = 0;    defaults.set(0, forKey: Keys.bestWinStreak)
         currentWinStreak = 0; defaults.set(0, forKey: Keys.currentWinStreak)
         touchClears = 0;      defaults.set(0, forKey: Keys.touchClears)
+        noItemExpertClears = 0;   defaults.set(0, forKey: Keys.noItemExpertClears)
+        noItemUltimateClears = 0; defaults.set(0, forKey: Keys.noItemUltimateClears)
 
         // 일일 도전과제: 오늘치를 비우고 새로 시작(dailyDay를 비우면 rollOver가 진행/수령을 리셋·저장)
         dailyDay = ""
@@ -1114,6 +1152,8 @@ struct UserBackupData {
     var gachaJackpots: Int         // x3 뽑기 잭팟 누적 횟수.
     var bestWinStreak: Int         // 대전 최고 연승.
     var touchClears: Int           // 협동 누적 성공 횟수.
+    var noItemExpertClears: Int = 0    // 아이템 없이 고급 클리어 누적(구버전 백업엔 없어 기본 0).
+    var noItemUltimateClears: Int = 0  // 아이템 없이 최고급 클리어 누적(구버전 백업엔 없어 기본 0).
     var lastSyncedDeviceId: String
 }
 
@@ -1154,6 +1194,8 @@ final class UserBackupService {
                 "gachaJackpots": data.gachaJackpots,
                 "bestWinStreak": data.bestWinStreak,
                 "touchClears": data.touchClears,
+                "noItemExpertClears": data.noItemExpertClears,
+                "noItemUltimateClears": data.noItemUltimateClears,
                 "lastSyncedDeviceId": data.lastSyncedDeviceId,
                 "schemaVersion": Self.schemaVersion,
                 "updatedAt": FieldValue.serverTimestamp()
@@ -1201,6 +1243,8 @@ final class UserBackupService {
                 gachaJackpots: (d["gachaJackpots"] as? NSNumber)?.intValue ?? 0,
                 bestWinStreak: (d["bestWinStreak"] as? NSNumber)?.intValue ?? 0,
                 touchClears: (d["touchClears"] as? NSNumber)?.intValue ?? 0,
+                noItemExpertClears: (d["noItemExpertClears"] as? NSNumber)?.intValue ?? 0,
+                noItemUltimateClears: (d["noItemUltimateClears"] as? NSNumber)?.intValue ?? 0,
                 lastSyncedDeviceId: d["lastSyncedDeviceId"] as? String ?? "")
         } catch {
             print("내 정보 복원 읽기 실패(\(uid)): \(error)")

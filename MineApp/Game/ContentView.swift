@@ -131,9 +131,11 @@ struct ContentView: View {
             .onAppear {
                 guard !didStart else { return }
                 didStart = true
-                game.onSoloWin = { [weak game] diff, time in
+                game.onSoloWin = { [weak game] diff, time, noItem in
                     let isBest = RankingStore.shared.recordSolo(difficulty: diff, timeSec: time)
                     RankingStore.shared.awardClearReward(diff)   // 솔로 클리어 코인 보상
+                    // 아이템(자동깃발)을 하나도 안 쓰고 고급·최고급을 깼으면 '무결점' 칭호 판정.
+                    if noItem { RankingStore.shared.recordNoItemHardClear(diff) }
                     game?.soloWinResult = .init(difficulty: diff, timeSec: time, isBest: isBest)
                 }
                 // 황금지뢰를 깃발로 발견하면 코인을 지급하고 상단에 잠깐 안내한다.

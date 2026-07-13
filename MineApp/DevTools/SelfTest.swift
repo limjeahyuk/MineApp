@@ -289,6 +289,18 @@ enum SelfTest {
         z.newGame()
         check(z.autoFlagTickets == 2, "새 판 → 현재 보유 인벤토리(2개) 반영")
 
+        // 기본(솔로) 모드: 난이도별 한 판 상한(초급 3·중급 3·고급 5·최고급 7) — 보유가 넉넉할 때 상한까지만 채워진다
+        let expectedCap: [Difficulty: Int] = [.beginner: 3, .intermediate: 3, .expert: 5, .ultimate: 7]
+        for diff in Difficulty.allCases {
+            check(GameModel.soloAutoFlagCap(diff) == expectedCap[diff],
+                  "\(diff.rawValue): 솔로 자동깃발 상한 \(expectedCap[diff] ?? -1)")
+            let cg = GameModel()
+            cg.autoFlagSupplier = { 99 }          // 보유는 충분 → 상한이 실제 티켓을 결정
+            cg.startSolo(difficulty: diff)
+            check(cg.autoFlagTickets == expectedCap[diff],
+                  "\(diff.rawValue): 새 판 티켓이 난이도 상한(\(expectedCap[diff] ?? -1))으로 잘림")
+        }
+
         // ── 확성기(아이템): 너에게 닿기를 전용 — 내 최근 위치를 파트너에게 핑 ──────────
         print("\n[확성기] 너에게 닿기를 전용 위치 알림 아이템")
         var minv = 2

@@ -137,7 +137,8 @@ final class GameModel: ObservableObject {
     var onLocalAction: (() -> Void)?
 
     /// 솔로 스피드 클리어 시 호출 — 랭킹 기록용 (난이도, 클리어 시간 초). 레이스에서는 호출되지 않는다.
-    var onSoloWin: ((Difficulty, Int) -> Void)?
+    /// 솔로 클리어 시 호출 — (난이도, 걸린 시간, 이번 판에 아이템을 하나도 안 썼는지).
+    var onSoloWin: ((Difficulty, Int, Bool) -> Void)?
 
     /// 황금지뢰를 처음 깃발로 발견했을 때 호출 — 코인 보상용. 솔로·대전 모두에서 발생한다.
     var onGoldenMineFound: (() -> Void)?
@@ -163,6 +164,20 @@ final class GameModel: ObservableObject {
 
     /// 자동깃발(아이템) 남은 개수 — 솔로 전용, 새 판마다 난이도별로 리셋된다.
     @Published private(set) var autoFlagTickets: Int = 0
+
+    /// 이번 판에서 자동깃발(아이템)을 한 번이라도 썼는지 — 솔로 '무아이템 클리어' 칭호 판정용. 새 판마다 리셋된다.
+    private(set) var usedAutoFlagThisGame = false
+
+    /// 솔로(기본) 모드 전용 자동깃발 한 판 상한 — 난이도가 높을수록 더 많이 쓸 수 있다.
+    /// 다른 모드(대전·협동·보물찾기)는 이 상한이 아니라 `GachaItem.flag.perGameCap`(고정 3)을 쓴다.
+    static func soloAutoFlagCap(_ d: Difficulty) -> Int {
+        switch d {
+        case .beginner:     return 3
+        case .intermediate: return 3
+        case .expert:       return 5
+        case .ultimate:     return 7
+        }
+    }
 
     // 한 동작에서 새로 열린 칸을 모아 한 번에 내보내기 위한 버퍼
     private var pendingSafe: [Int] = []
@@ -259,7 +274,7 @@ final class GameModel: ObservableObject {
         buildEmptyGrid()        // 지뢰·오픈 없음 — 첫 클릭 때 배치
         minesPlaced = false
         resetReviveState()
-        autoFlagTickets = min(autoFlagSupplier(), GachaItem.flag.perGameCap)   // 새 판 → 보유 인벤토리에서 한 판 상한까지 채운다
+        autoFlagTickets = min(autoFlagSupplier(), Self.soloAutoFlagCap(difficulty))   // 새 판 → 보유 인벤토리에서 난이도별 상한까지 채운다
         soloWinResult = nil     // 새 판이므로 이전 클리어 결과(팝업)는 지운다
         state = .ready
     }
@@ -270,6 +285,7 @@ final class GameModel: ObservableObject {
         reviveExploded.removeAll(keepingCapacity: true)
         goldenAwarded.removeAll(keepingCapacity: true)
         didContinue = false
+        usedAutoFlagThisGame = false
     }
 
     /// 이어하기: 밟은 지뢰는 깃발로 표시하고, 게임오버로 드러난 다른 지뢰는 다시 가린 뒤
@@ -350,7 +366,8 @@ final class GameModel: ObservableObject {
                                             g: $0.isGolden) }
         }
         return SoloSnapshot(difficulty: difficulty.rawValue, seed: seed,
-                            elapsed: elapsed, didContinue: didContinue, cells: cells)
+                            elapsed: elapsed, didContinue: didContinue,
+                            usedItem: usedAutoFlagThisGame, cells: cells)
     }
 
     /// 저장된 스냅샷으로 솔로 판을 그대로 복원하고 즉시 이어서 진행한다(.playing + 타이머).
@@ -370,7 +387,8 @@ final class GameModel: ObservableObject {
         minesPlaced = true
         resetReviveState()
         didContinue = s.didContinue   // 부활 쓴 판이면 복원 후 클리어해도 기록 제외 유지
-        autoFlagTickets = min(autoFlagSupplier(), GachaItem.flag.perGameCap)   // 복원 판도 보유 인벤토리 기준 한 판 상한까지
+        usedAutoFlagThisGame = s.usedItem ?? true   // 구버전 스냅샷(값 없음)은 보수적으로 '사용'으로 취급(무아이템 칭호 오지급 방지)
+        autoFlagTickets = min(autoFlagSupplier(), Self.soloAutoFlagCap(difficulty))   // 복원 판도 보유 인벤토리 기준 난이도별 상한까지
         soloWinResult = nil
         let c = diff.cols
         grid = (0..<diff.rows).map { row in
@@ -560,6 +578,7 @@ final class GameModel: ObservableObject {
 
         onLocalAction?()
         autoFlagTickets -= 1
+        usedAutoFlagThisGame = true   // 이 판은 '무아이템 클리어' 칭호 대상에서 제외
         onConsumeAutoFlag?()    // 보유 인벤토리에서도 1개 영구 차감
         // 자동깃발을 써도 기록/랭킹에는 정상 반영(이어하기와 달리 제외하지 않는다).
 
@@ -744,7 +763,7 @@ final class GameModel: ObservableObject {
         // 이어하기를 쓴 판은 기록·랭킹에 남기지 않는다(공정성).
         if !didContinue {
             recordWin()
-            if isSolo { onSoloWin?(difficulty, elapsed) }   // 솔로 클리어만 랭킹에 기록
+            if isSolo { onSoloWin?(difficulty, elapsed, !usedAutoFlagThisGame) }   // 솔로 클리어만 랭킹에 기록
         }
         for r in 0..<rows {
             for c in 0..<cols where grid[r][c].isMine {
@@ -886,6 +905,7 @@ struct SoloSnapshot: Codable {
     let seed: UInt64
     let elapsed: Int
     let didContinue: Bool    // 부활(이어하기) 쓴 판인지 — 기록 제외 유지용
+    var usedItem: Bool?      // 아이템(자동깃발)을 이미 쓴 판인지 — 무아이템 칭호 판정용(구버전 스냅샷엔 없어 옵셔널)
     let cells: [CellData]    // row-major, 길이 = rows*cols
 }
 

@@ -58,6 +58,7 @@ enum Goal: Equatable {
     case winStreak(Int)               // 대전 N연승(최고 연승 기준)
     case touchClears(Int)             // 협동("너에게 닿기를") N회 성공
     case touchUnder(Int)              // 협동 최고기록이 N초 이하
+    case noItemClear(Difficulty, Int) // 아이템 없이 특정 난이도를 N회 클리어(기본 모드) — 고급·최고급만 사용
     case goldenMines(Int)             // 황금지뢰 누적 N개 발견
     case draws(Int)                   // 뽑기 누적 N회
     case jackpot(Int)                 // x3 뽑기 잭팟 N회
@@ -120,6 +121,10 @@ struct Title: Identifiable, Equatable {
               source: .achievement(.clears(.ultimate, 5)), hint: "최고급 5회 클리어"),
         Title(id: "mine_master", name: "지뢰 마스터", rarity: .epic,
               source: .achievement(.totalClears(100)), hint: "전체 100회 클리어"),
+        Title(id: "flawless_expert", name: "고급 무결점", rarity: .epic,
+              source: .achievement(.noItemClear(.expert, 1)), hint: "아이템 없이 고급 클리어"),
+        Title(id: "flawless_ultimate", name: "최고급 무결점", rarity: .legendary,
+              source: .achievement(.noItemClear(.ultimate, 1)), hint: "아이템 없이 최고급 클리어"),
 
         // 스피드형
         Title(id: "speedrunner", name: "스피드러너", rarity: .rare,
