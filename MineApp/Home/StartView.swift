@@ -185,11 +185,15 @@ struct StartView: View {
     @State private var showAchievements = false
     /// 공지사항 목록 시트 표시 여부
     @State private var showNotices = false
+    /// 선물함 시트 표시 여부
+    @State private var showMail = false
 
     /// 코인 잔액을 상단 칩에 실시간으로 보여주려고 관찰한다.
     @ObservedObject private var store = RankingStore.shared
     /// 공지 종(bell)의 안 읽음 점을 띄우려고 관찰한다.
     @ObservedObject private var notices = NoticeStore.shared
+    /// 선물함 버튼의 안 받음 점을 띄우려고 관찰한다.
+    @ObservedObject private var mail = MailStore.shared
 
     private let appBackground = Theme.bg
     private let contentMaxWidth: CGFloat = 460
@@ -247,9 +251,14 @@ struct StartView: View {
         .sheet(isPresented: $showNotices) {
             NoticeListView(onClose: { showNotices = false })
         }
+        .sheet(isPresented: $showMail) {
+            MailListView(onClose: { showMail = false })
+        }
         .sheet(isPresented: $showTutorial) {
             TutorialView(onClose: { showTutorial = false })
         }
+        // 홈 진입 시 선물함을 한 번 불러와 안 받은 선물 뱃지를 띄운다.
+        .task { await mail.reload() }
     }
 
     // MARK: 메인 — 솔로 / 멀티 카드
@@ -377,6 +386,30 @@ struct StartView: View {
         .buttonStyle(.plain)
     }
 
+    /// 선물함 버튼 — 누르면 선물함이 열린다. 안 받은 선물이 있으면 빨간 점이 뜬다.
+    /// 공지 종과 같은 스타일(단색 원형 칩)로 맞춘다.
+    private var mailButton: some View {
+        Button {
+            Haptics.tap()
+            showMail = true
+        } label: {
+            Image(systemName: "gift.fill")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundColor(Theme.text)
+                .frame(width: 34, height: 34)
+                .background(Circle().fill(Theme.fill))
+                .overlay(alignment: .topTrailing) {
+                    if mail.hasUnclaimed {
+                        Circle().fill(Color.red)
+                            .frame(width: 9, height: 9)
+                            .overlay(Circle().stroke(Theme.bg, lineWidth: 1.5))
+                            .offset(x: 1, y: -1)
+                    }
+                }
+        }
+        .buttonStyle(.plain)
+    }
+
     /// 코인 칩 — 잔액을 보여주고, 누르면 충전 탭이 열린다.
     private var coinChip: some View {
         Button {
@@ -421,10 +454,11 @@ struct StartView: View {
         .buttonStyle(.plain)
     }
 
-    /// 화면 맨 위 — 왼쪽 공지 종, 오른쪽 코인 칩 + 상점 버튼.
+    /// 화면 맨 위 — 왼쪽 공지 종 + 선물함, 오른쪽 코인 칩 + 상점 버튼.
     private var topBar: some View {
         HStack(spacing: 8) {
             bellButton
+            mailButton
             Spacer()
             coinChip
             shopButton

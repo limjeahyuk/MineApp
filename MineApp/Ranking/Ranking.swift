@@ -306,6 +306,17 @@ final class RankingStore: ObservableObject {
         backupIfLinked()
     }
 
+    /// 우편(선물함) 보상 지급 — 코인·아이템을 한 번에 더하고 저장 + (연동 시) 클라우드 백업.
+    /// 음수/0은 무시한다. 하나라도 지급되면 마지막에 한 번만 백업한다.
+    func grantMailReward(coins coinAmount: Int = 0, flags: Int = 0, megaphones: Int = 0, radars: Int = 0) {
+        var changed = false
+        if coinAmount > 0 { coins += coinAmount; defaults.set(coins, forKey: Keys.coins); changed = true }
+        if flags > 0 { ownedFlags += flags; defaults.set(ownedFlags, forKey: Keys.ownedFlags); changed = true }
+        if megaphones > 0 { ownedMegaphones += megaphones; defaults.set(ownedMegaphones, forKey: Keys.ownedMegaphones); changed = true }
+        if radars > 0 { ownedRadars += radars; defaults.set(ownedRadars, forKey: Keys.ownedRadars); changed = true }
+        if changed { backupIfLinked() }
+    }
+
     /// 코인 차감(아이템 구매 등). 잔액이 부족하면 차감하지 않고 false.
     @discardableResult
     func spendCoins(_ amount: Int) -> Bool {
