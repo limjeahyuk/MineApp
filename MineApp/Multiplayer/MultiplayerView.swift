@@ -65,7 +65,9 @@ struct MultiplayerView: View {
                              isPlaying: vm.game.state == .playing,
                              usesEdgeDrawer: vm.game.difficulty == .expert || vm.game.difficulty == .ultimate,
                              probing: $probing,
-                             drawerBottomPadding: vm.game.difficulty.prefersLandscape ? 40 : 96)
+                             drawerBottomPadding: vm.game.difficulty.prefersLandscape ? 40 : 96,
+                             radarTickets: vm.game.radarTickets,
+                             onRadar: { vm.game.useRadar() })
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             }
 

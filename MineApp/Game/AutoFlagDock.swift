@@ -17,6 +17,11 @@ struct AutoFlagDock: View {
     var megaphoneTickets: Int? = nil
     /// 확성기 버튼을 눌렀을 때 — 내 위치를 파트너에게 핑(호출부가 game.useMegaphone 연결).
     var onMegaphone: (() -> Void)? = nil
+    /// 레이더 아이템(솔로·대전 전용) 남은 수 — nil이면 레이더 항목 없음.
+    /// 값이 있으면 같은 도크에 레이더 버튼을 함께 넣는다.
+    var radarTickets: Int? = nil
+    /// 레이더 버튼을 눌렀을 때 — 남은 숫자칸 3개를 랜덤으로 연다(호출부가 game.useRadar 연결).
+    var onRadar: (() -> Void)? = nil
 
     @State private var drawerOpen = false
     @State private var drawerOffsetY: CGFloat = 0       // 손잡이 세로 위치(드래그로 이동, 0=가운데)
@@ -26,11 +31,13 @@ struct AutoFlagDock: View {
 
     private let itemAccent = Color(red: 0.58, green: 0.42, blue: 0.96)   // 자동깃발 보라
     private let megaphoneAccent = Color(red: 0.95, green: 0.78, blue: 0.30)   // 확성기 골드
+    private let radarAccent = Color(red: 0.20, green: 0.68, blue: 0.86)   // 레이더 하늘색
 
     private var disabled: Bool { tickets <= 0 || !isPlaying }
     private var megaphoneDisabled: Bool { (megaphoneTickets ?? 0) <= 0 || !isPlaying }
-    /// 손잡이 강조색 판단 — 자동깃발·확성기 중 하나라도 쓸 수 있으면 강조.
-    private var anyItemReady: Bool { isPlaying && (tickets > 0 || (megaphoneTickets ?? 0) > 0) }
+    private var radarDisabled: Bool { (radarTickets ?? 0) <= 0 || !isPlaying }
+    /// 손잡이 강조색 판단 — 자동깃발·확성기·레이더 중 하나라도 쓸 수 있으면 강조.
+    private var anyItemReady: Bool { isPlaying && (tickets > 0 || (megaphoneTickets ?? 0) > 0 || (radarTickets ?? 0) > 0) }
 
     var body: some View {
         Group {
@@ -131,9 +138,50 @@ struct AutoFlagDock: View {
         .animation(.easeInOut(duration: 0.15), value: count)
     }
 
-    /// 초급·중급: 화면 우측 하단에 떠 있는 아이템 버튼.
+    /// 레이더 버튼(자동깃발/확성기와 같은 결) — 누르면 즉시 남은 숫자칸 3개를 랜덤으로 연다.
+    /// 확성기처럼 발동 대기(probing)가 없어 한 번 탭으로 끝난다. 사용하면 서랍을 닫는다.
+    @ViewBuilder
+    private func radarItemButton(dense: Bool) -> some View {
+        let count = radarTickets ?? 0
+        Button {
+            Haptics.tap()
+            guard count > 0, isPlaying else { return }
+            onRadar?()
+            drawerOpen = false   // 사용하면 서랍을 닫는다
+        } label: {
+            HStack(spacing: dense ? 6 : 8) {
+                Image(systemName: "dot.radiowaves.left.and.right")
+                    .font(.system(size: dense ? 16 : 18, weight: .bold))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("레이더")
+                        .font(.system(size: dense ? 11 : 13, weight: .bold))
+                    Text(count > 0 ? "남은 \(count)개" : "상점에서 충전")
+                        .font(.system(size: dense ? 9 : 11, weight: .medium))
+                        .opacity(0.85)
+                }
+            }
+            .modifier(EqualChipWidth(width: chipWidth))
+            .foregroundColor(radarDisabled ? Theme.textTertiary : Theme.text)
+            .padding(.horizontal, dense ? 12 : 16)
+            .padding(.vertical, dense ? 8 : 11)
+            .background(
+                Capsule()
+                    .fill(Theme.fill)
+                    .overlay(Capsule().stroke(
+                        radarAccent.opacity(radarDisabled ? 0.0 : 0.55), lineWidth: 1.5))
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(radarDisabled)
+        .animation(.easeInOut(duration: 0.15), value: count)
+    }
+
+    /// 초급·중급: 화면 우측 하단에 떠 있는 아이템 버튼(레이더가 있으면 위에 함께 쌓는다).
     private var bottomFloatingItem: some View {
         VStack(alignment: .trailing, spacing: 8) {
+            if radarTickets != nil {
+                radarItemButton(dense: false)
+            }
             itemButton(dense: false)
         }
         .padding(.trailing, 14)
@@ -148,6 +196,9 @@ struct AutoFlagDock: View {
                     itemButton(dense: true)                       // 자동깃발
                     if megaphoneTickets != nil {
                         megaphoneItemButton(dense: true)          // 확성기(협동 전용) — 같은 서랍에 함께
+                    }
+                    if radarTickets != nil {
+                        radarItemButton(dense: true)              // 레이더(솔로·대전 전용) — 같은 서랍에 함께
                     }
                 }
                     .padding(8)

@@ -60,6 +60,9 @@ final class RaceViewModel: ObservableObject {
         // 자동깃발: 내(플레이어) 보드는 보유 인벤토리에서 채우고 쓸 때마다 영구 차감한다(봇은 미연결=0).
         game.autoFlagSupplier = { RankingStore.shared.ownedFlags }
         game.onConsumeAutoFlag = { _ = RankingStore.shared.consumeFlag() }
+        // 레이더: 자동깃발과 동일 패턴(봇은 미연결=0). 남은 숫자칸 3개를 랜덤으로 연다.
+        game.radarSupplier = { RankingStore.shared.ownedRadars }
+        game.onConsumeRadar = { _ = RankingStore.shared.consumeRadar() }
         game.onGoldenMineFound = {   // 황금지뢰를 깃발로 발견하면 개당 코인 보상
             RankingStore.shared.awardGoldenMine()
             Haptics.notify(.success)

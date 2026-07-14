@@ -53,6 +53,7 @@ struct ContentView: View {
     private let appBackground = Theme.bg
     private let accentBlue = Color(red: 0.20, green: 0.45, blue: 0.85)
     private let itemAccent = Color(red: 0.58, green: 0.42, blue: 0.96)   // 자동깃발(아이템) 보라
+    private let radarAccent = Color(red: 0.20, green: 0.68, blue: 0.86)   // 레이더(아이템) 하늘색
 
     /// 고급·최고급은 칸이 많아 화면이 빽빽하므로, 아이템을 엣지 탭(서랍)에 숨긴다.
     /// 초급·중급은 여유가 있어 하단에 떠 있는 버튼으로 둔다.
@@ -152,6 +153,9 @@ struct ContentView: View {
                 // 자동깃발: 보유 인벤토리에서 채우고, 쓸 때마다 인벤토리에서 영구 차감한다.
                 game.autoFlagSupplier = { RankingStore.shared.ownedFlags }
                 game.onConsumeAutoFlag = { _ = RankingStore.shared.consumeFlag() }
+                // 레이더: 보유 인벤토리에서 채우고, 발동할 때마다 인벤토리에서 영구 차감한다.
+                game.radarSupplier = { RankingStore.shared.ownedRadars }
+                game.onConsumeRadar = { _ = RankingStore.shared.consumeRadar() }
                 // 저장된 진행 판이 있으면 자동 시작하지 않고 이어/새로 선택을 받는다.
                 if let snap = SoloResumeStore.load() {
                     pendingResume = snap
@@ -429,6 +433,14 @@ struct ContentView: View {
         drawerOpen = false   // 발동 대기로 들어가면 서랍을 닫아 보드(숫자칸 선택)를 가리지 않는다
     }
 
+    /// 레이더 발동 — 남은 숫자칸 3개를 랜덤으로 연다. 보유가 없거나 열 칸이 없으면 무시.
+    private func fireRadar() {
+        Haptics.tap()
+        guard game.useRadar() else { return }
+        drawerOpen = false   // 사용하면 서랍을 닫는다
+        Haptics.notify(.success)
+    }
+
     /// 어떤 팝업이 떠 있으면 아이템 컨트롤은 숨긴다(팝업과 겹치지 않게).
     private var anyPopupShowing: Bool {
         showLossPopup || showWinPopup || pendingResume != nil
@@ -472,9 +484,45 @@ struct ContentView: View {
         .animation(.easeInOut(duration: 0.15), value: game.autoFlagTickets)
     }
 
+    /// 레이더 버튼 — 누르면 즉시 남은 숫자칸 3개를 랜덤으로 연다(발동 대기 없이 한 번 탭).
+    @ViewBuilder
+    private func radarButton(dense: Bool) -> some View {
+        let disabled = game.radarTickets <= 0 || game.state != .playing
+        Button {
+            fireRadar()
+        } label: {
+            HStack(spacing: dense ? 6 : 8) {
+                Image(systemName: "dot.radiowaves.left.and.right")
+                    .font(.system(size: dense ? 16 : 18, weight: .bold))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("레이더")
+                        .font(.system(size: dense ? 11 : 13, weight: .bold))
+                    Text(game.radarTickets > 0 ? "남은 \(game.radarTickets)개" : "상점에서 충전")
+                        .font(.system(size: dense ? 9 : 11, weight: .medium))
+                        .opacity(0.85)
+                }
+            }
+            .foregroundColor(disabled ? Theme.textTertiary : Theme.text)
+            .padding(.horizontal, dense ? 12 : 16)
+            .padding(.vertical, dense ? 8 : 11)
+            .background(
+                Capsule()
+                    .fill(Theme.fill)
+                    .overlay(Capsule().stroke(
+                        radarAccent.opacity(disabled ? 0.0 : 0.55), lineWidth: 1.5))
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .animation(.easeInOut(duration: 0.15), value: game.radarTickets)
+    }
+
     /// 초급·중급: 화면 우측 하단에 떠 있는 아이템 버튼 (가운데 안내문구와 겹치지 않게 코너에 둔다)
     private var bottomFloatingItem: some View {
         VStack(alignment: .trailing, spacing: 8) {
+            if game.radarTickets > 0 {
+                radarButton(dense: false)
+            }
             itemButton(dense: false)
         }
         .padding(.trailing, 14)
@@ -487,6 +535,9 @@ struct ContentView: View {
             if drawerOpen {
                 VStack(alignment: .trailing, spacing: 6) {
                     itemButton(dense: true)
+                    if game.radarTickets > 0 {
+                        radarButton(dense: true)
+                    }
                 }
                     .padding(8)
                     .background(

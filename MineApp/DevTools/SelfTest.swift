@@ -519,6 +519,43 @@ enum SelfTest {
             check(false, "자연 황금: 발견할 황금지뢰가 없음")
         }
 
+        // ── 레이더(아이템): 남은 숫자칸 3칸 랜덤 오픈 + 난이도별 상한(초1·중1·고2·초고3) ──────────
+        print("\n[레이더] 남은 숫자칸 3칸 오픈 + 난이도별 상한")
+        func revealedCells(_ g: GameModel) -> Int {
+            var n = 0
+            for r in 0..<g.rows { for c in 0..<g.cols where g.grid[r][c].isRevealed { n += 1 } }
+            return n
+        }
+        var rdInv = 9                          // 보유 레이더(주입) — 고급 상한 2로 클램프
+        let rd = GameModel()
+        rd.radarSupplier = { rdInv }
+        rd.onConsumeRadar = { rdInv -= 1 }
+        rd.startSolo(difficulty: .expert)
+        check(rd.radarTickets == 2, "레이더: 고급 새 판 티켓 = radarCap(2), 보유가 더 많아도")
+        rd.reveal(0, 0)                        // 첫 클릭 → 지뢰 배치 + 일부 오픈
+        let rdBefore = revealedCells(rd)
+        check(rd.useRadar(), "레이더: 발동 성공(true)")
+        check(rd.radarTickets == 1 && rdInv == 8, "레이더: 발동 시 티켓·인벤토리 1개 차감")
+        check(revealedCells(rd) - rdBefore == 3, "레이더: 숫자칸 정확히 3칸 오픈")
+        // 연 칸은 모두 비지뢰 숫자칸(빈칸 플러드 없음)
+        var rdBadCell = false
+        for r in 0..<rd.rows {
+            for c in 0..<rd.cols where rd.grid[r][c].isRevealed {
+                if rd.grid[r][c].isMine { rdBadCell = true }
+            }
+        }
+        check(!rdBadCell, "레이더: 연 칸에 지뢰 없음")
+        // 난이도별 상한 확인
+        for (d, cap) in [(Difficulty.beginner, 1), (.intermediate, 1), (.expert, 2), (.ultimate, 3)] {
+            let g = GameModel(); g.radarSupplier = { 9 }; g.startSolo(difficulty: d)
+            check(g.radarTickets == cap, "레이더: \(d.rawValue) 한 판 상한 \(cap) (실제 \(g.radarTickets))")
+        }
+        // 보유 0이면 티켓 0 + 발동 불가
+        let rd0 = GameModel(); rd0.radarSupplier = { 0 }; rd0.startSolo(difficulty: .expert)
+        rd0.reveal(0, 0)
+        check(rd0.radarTickets == 0, "레이더: 보유 0 → 티켓 0")
+        check(!rd0.useRadar(), "레이더: 보유 0이면 발동 불가(false)")
+
         // ── 칭호 카탈로그 무결성(순수 데이터 — RankingStore/Firebase 미접근이라 init 시점에도 안전) ──
         print("\n[칭호 카탈로그]")
         let titleIDs = Title.all.map(\.id)

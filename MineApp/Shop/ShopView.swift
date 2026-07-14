@@ -6,6 +6,7 @@ import SwiftUI
 enum GachaItem: String, CaseIterable, Identifiable {
     case flag
     case megaphone
+    case radar
 
     var id: String { rawValue }
 
@@ -14,6 +15,7 @@ enum GachaItem: String, CaseIterable, Identifiable {
         switch self {
         case .flag:      return "자동깃발"
         case .megaphone: return "확성기"
+        case .radar:     return "레이더"
         }
     }
 
@@ -22,6 +24,7 @@ enum GachaItem: String, CaseIterable, Identifiable {
         switch self {
         case .flag:      return "🚩"
         case .megaphone: return "📣"
+        case .radar:     return "📡"
         }
     }
 
@@ -30,15 +33,18 @@ enum GachaItem: String, CaseIterable, Identifiable {
         switch self {
         case .flag:      return "숫자칸 주변 지뢰에 자동으로 깃발을 꽂아요"
         case .megaphone: return "내 위치를 파트너에게 알려요 · ‘너에게 닿기를’ 전용"
+        case .radar:     return "남은 숫자칸을 랜덤으로 3칸 열어요 · 솔로·대전 전용"
         }
     }
 
     /// 한 판에 쓸 수 있는 최대 개수. 보유량이 더 많아도 새 판 티켓은 이 수까지만 채운다(보유 자체는 그대로).
     /// 게임 모델이 티켓을 채울 때 `min(보유량, perGameCap)`으로 잘라 쓴다. 밸런스 튜닝 포인트.
+    /// (레이더는 난이도별 상한 `Difficulty.radarCap`을 쓰므로 여기 값은 표시/보조용 최댓값이다.)
     var perGameCap: Int {
         switch self {
         case .flag:      return 3
         case .megaphone: return 2
+        case .radar:     return 3
         }
     }
 
@@ -497,7 +503,7 @@ struct ShopView: View {
                 .background(RoundedRectangle(cornerRadius: 12).fill(Theme.fill))
             }
         }
-        .animation(.snappy, value: [store.ownedFlags, store.ownedMegaphones])
+        .animation(.snappy, value: [store.ownedFlags, store.ownedMegaphones, store.ownedRadars])
     }
 
     /// 아이템별 보유 수.
@@ -505,6 +511,7 @@ struct ShopView: View {
         switch item {
         case .flag:      return store.ownedFlags
         case .megaphone: return store.ownedMegaphones
+        case .radar:     return store.ownedRadars
         }
     }
 

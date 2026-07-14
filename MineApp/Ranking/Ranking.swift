@@ -64,6 +64,10 @@ final class RankingStore: ObservableObject {
     /// 자동깃발과 같은 방식이지만 협동 모드 전용이라 다른 곳에서는 소비되지 않는다. UserDefaults + (연동 시) 클라우드 백업.
     @Published private(set) var ownedMegaphones: Int = 0
 
+    /// 뽑기로 얻은 '레이더' 보유 수. 솔로·대전에서 남은 숫자칸을 랜덤으로 열 때 1개씩 쓴다(영구 인벤토리).
+    /// 자동깃발과 같은 방식이며 협동/보물찾기에서는 쓰이지 않는다. UserDefaults + (연동 시) 클라우드 백업.
+    @Published private(set) var ownedRadars: Int = 0
+
     /// 구매한 색상 테마(스킨) id 집합. 기본 테마(classic)는 항상 포함된다.
     /// 코인으로 구매하는 영구 자산이라 아이템과 같은 방식으로 UserDefaults + (연동 시) 클라우드 백업한다.
     @Published private(set) var ownedThemeIDs: Set<String> = ["classic"]
@@ -113,6 +117,8 @@ final class RankingStore: ObservableObject {
     static let startingFlags = 10
     /// 확성기 도입 후 첫 실행 시 1회 지급하는 시작 확성기(0에서 시작하지 않도록). 튜닝 포인트.
     static let startingMegaphones = 5
+    /// 레이더 도입 후 첫 실행 시 1회 지급하는 시작 레이더(0에서 시작하지 않도록). 튜닝 포인트.
+    static let startingRadars = 5
     /// 뽑기 1회 비용(코인).
     static let drawCost = 30
     /// x3 뽑기 비용(코인) — 1회 비용의 3배.
@@ -154,6 +160,8 @@ final class RankingStore: ObservableObject {
         static let starterFlagsGranted = "shop.starterFlagsGranted"   // 시작 자동깃발 1회 지급 여부
         static let ownedMegaphones  = "shop.ownedMegaphones"
         static let starterMegaphonesGranted = "shop.starterMegaphonesGranted"   // 시작 확성기 1회 지급 여부
+        static let ownedRadars      = "shop.ownedRadars"
+        static let starterRadarsGranted = "shop.starterRadarsGranted"   // 시작 레이더 1회 지급 여부
         static let ownedThemes      = "shop.ownedThemes"       // 구매한 색상 테마 id 목록
         static let unlockedTitles   = "titles.unlocked"       // 보유 칭호 id 목록
         static let equippedTitle    = "titles.equipped"       // 장착 칭호 id("" = 미착용)
@@ -213,6 +221,13 @@ final class RankingStore: ObservableObject {
             ownedMegaphones += Self.startingMegaphones
             defaults.set(ownedMegaphones, forKey: Keys.ownedMegaphones)
             defaults.set(true, forKey: Keys.starterMegaphonesGranted)
+        }
+        ownedRadars = defaults.integer(forKey: Keys.ownedRadars)
+        // 레이더: 도입 후 첫 실행이면 시작 지급을 1회 더해 준다(자동깃발과 동일 패턴).
+        if !defaults.bool(forKey: Keys.starterRadarsGranted) {
+            ownedRadars += Self.startingRadars
+            defaults.set(ownedRadars, forKey: Keys.ownedRadars)
+            defaults.set(true, forKey: Keys.starterRadarsGranted)
         }
         // 색상 테마: 저장된 구매 목록 + 기본(classic)은 항상 포함.
         ownedThemeIDs = Set(defaults.stringArray(forKey: Keys.ownedThemes) ?? []).union(["classic"])
@@ -399,6 +414,9 @@ final class RankingStore: ObservableObject {
         case .megaphone:
             ownedMegaphones += count
             defaults.set(ownedMegaphones, forKey: Keys.ownedMegaphones)
+        case .radar:
+            ownedRadars += count
+            defaults.set(ownedRadars, forKey: Keys.ownedRadars)
         }
     }
 
@@ -418,6 +436,16 @@ final class RankingStore: ObservableObject {
         guard ownedMegaphones > 0 else { return false }
         ownedMegaphones -= 1
         defaults.set(ownedMegaphones, forKey: Keys.ownedMegaphones)
+        backupIfLinked()
+        return true
+    }
+
+    /// 레이더 1개 소비(솔로·대전에서 사용). 보유가 있으면 차감·저장·백업 후 true, 없으면 false.
+    @discardableResult
+    func consumeRadar() -> Bool {
+        guard ownedRadars > 0 else { return false }
+        ownedRadars -= 1
+        defaults.set(ownedRadars, forKey: Keys.ownedRadars)
         backupIfLinked()
         return true
     }
@@ -794,6 +822,7 @@ final class RankingStore: ObservableObject {
             coins: coins,
             ownedFlags: ownedFlags,
             ownedMegaphones: ownedMegaphones,
+            ownedRadars: ownedRadars,
             ownedThemeIDs: Array(ownedThemeIDs),
             touchBest: touchBest,
             unlockedTitleIDs: Array(unlockedTitleIDs),
@@ -848,6 +877,7 @@ final class RankingStore: ObservableObject {
             coins      = max(coins, remote.coins)
             ownedFlags = max(ownedFlags, remote.ownedFlags)
             ownedMegaphones = max(ownedMegaphones, remote.ownedMegaphones)
+            ownedRadars = max(ownedRadars, remote.ownedRadars)
         } else {
             raceWins   += remote.raceWins
             raceLosses += remote.raceLosses
@@ -855,6 +885,7 @@ final class RankingStore: ObservableObject {
             coins      += remote.coins
             ownedFlags += remote.ownedFlags
             ownedMegaphones += remote.ownedMegaphones
+            ownedRadars += remote.ownedRadars
         }
         defaults.set(raceWins, forKey: Keys.wins)
         defaults.set(raceLosses, forKey: Keys.losses)
@@ -862,6 +893,7 @@ final class RankingStore: ObservableObject {
         defaults.set(coins, forKey: Keys.coins)
         defaults.set(ownedFlags, forKey: Keys.ownedFlags)
         defaults.set(ownedMegaphones, forKey: Keys.ownedMegaphones)
+        defaults.set(ownedRadars, forKey: Keys.ownedRadars)
 
         // 색상 테마: 영구 해금이므로 기기와 무관하게 합집합(어느 쪽에서 산 것도 잃지 않게). classic은 항상 포함.
         ownedThemeIDs.formUnion(remote.ownedThemeIDs)
@@ -967,6 +999,9 @@ final class RankingStore: ObservableObject {
         ownedMegaphones = Self.startingMegaphones
         defaults.set(ownedMegaphones, forKey: Keys.ownedMegaphones)
         defaults.set(true, forKey: Keys.starterMegaphonesGranted)
+        ownedRadars = Self.startingRadars
+        defaults.set(ownedRadars, forKey: Keys.ownedRadars)
+        defaults.set(true, forKey: Keys.starterRadarsGranted)
         // 색상 테마: 기본만 남기고 적용 테마도 클래식으로 되돌린다.
         ownedThemeIDs = ["classic"]
         persistThemes()
@@ -1143,6 +1178,7 @@ struct UserBackupData {
     var coins: Int
     var ownedFlags: Int            // 보유 자동깃발 수.
     var ownedMegaphones: Int       // 보유 확성기 수(‘너에게 닿기를’ 전용).
+    var ownedRadars: Int           // 보유 레이더 수(솔로·대전 전용).
     var ownedThemeIDs: [String]    // 구매한 색상 테마 id 목록.
     var touchBest: Int?            // "너에게 닿기를"(협동) 최고 기록(초). 없으면 nil.
     var unlockedTitleIDs: [String] // 보유(해금·구매)한 칭호 id 목록.
@@ -1185,6 +1221,7 @@ final class UserBackupService {
                 "coins": data.coins,
                 "ownedFlags": data.ownedFlags,
                 "ownedMegaphones": data.ownedMegaphones,
+                "ownedRadars": data.ownedRadars,
                 "ownedThemeIDs": data.ownedThemeIDs,
                 "touchBest": data.touchBest ?? 0,   // 0 = 미기록(로드 시 nil로 환원)
                 "unlockedTitleIDs": data.unlockedTitleIDs,
@@ -1234,6 +1271,7 @@ final class UserBackupService {
                 coins: (d["coins"] as? NSNumber)?.intValue ?? 0,
                 ownedFlags: (d["ownedFlags"] as? NSNumber)?.intValue ?? 0,
                 ownedMegaphones: (d["ownedMegaphones"] as? NSNumber)?.intValue ?? 0,
+                ownedRadars: (d["ownedRadars"] as? NSNumber)?.intValue ?? 0,
                 ownedThemeIDs: d["ownedThemeIDs"] as? [String] ?? ["classic"],
                 touchBest: touch > 0 ? touch : nil,
                 unlockedTitleIDs: d["unlockedTitleIDs"] as? [String] ?? [],

@@ -50,6 +50,17 @@ enum Difficulty: String, CaseIterable, Identifiable {
         }
     }
 
+    /// 레이더(아이템) 한 판 사용 상한 — 난이도가 높을수록 더 많이 쓸 수 있다.
+    /// 보유 인벤토리가 더 많아도 새 판 티켓은 이 수까지만 채운다.
+    var radarCap: Int {
+        switch self {
+        case .beginner: return 1
+        case .intermediate: return 1
+        case .expert: return 2
+        case .ultimate: return 3
+        }
+    }
+
     /// 초대형 판이라 세로를 기본으로 하되 가로 회전도 허용하는 난이도
     var prefersLandscape: Bool { self == .ultimate }
 
@@ -149,6 +160,11 @@ final class GameModel: ObservableObject {
     /// 자동깃발 1개를 실제로 썼을 때 호출 — 상점 인벤토리에서 영구 차감용.
     var onConsumeAutoFlag: (() -> Void)?
 
+    /// 새 판 시작 시 레이더 보유 수를 가져온다(상점 인벤토리 연결). 플레이어 게임만 주입, 봇은 기본 0.
+    var radarSupplier: () -> Int = { 0 }
+    /// 레이더 1개를 실제로 썼을 때 호출 — 상점 인벤토리에서 영구 차감용.
+    var onConsumeRadar: (() -> Void)?
+
     /// 이미 보상을 준 황금지뢰 칸(인덱스). 깃발을 껐다 켜도 중복 보상되지 않게 한다. 새 판마다 비운다.
     private var goldenAwarded: Set<Int> = []
 
@@ -164,6 +180,9 @@ final class GameModel: ObservableObject {
 
     /// 자동깃발(아이템) 남은 개수 — 솔로 전용, 새 판마다 난이도별로 리셋된다.
     @Published private(set) var autoFlagTickets: Int = 0
+
+    /// 레이더(아이템) 남은 개수 — 새 판마다 난이도별 상한(`Difficulty.radarCap`)까지 채운다.
+    @Published private(set) var radarTickets: Int = 0
 
     /// 이번 판에서 자동깃발(아이템)을 한 번이라도 썼는지 — 솔로 '무아이템 클리어' 칭호 판정용. 새 판마다 리셋된다.
     private(set) var usedAutoFlagThisGame = false
@@ -275,6 +294,7 @@ final class GameModel: ObservableObject {
         minesPlaced = false
         resetReviveState()
         autoFlagTickets = min(autoFlagSupplier(), Self.soloAutoFlagCap(difficulty))   // 새 판 → 보유 인벤토리에서 난이도별 상한까지 채운다
+        radarTickets = min(radarSupplier(), difficulty.radarCap)   // 레이더도 난이도별 상한까지
         soloWinResult = nil     // 새 판이므로 이전 클리어 결과(팝업)는 지운다
         state = .ready
     }
@@ -335,6 +355,7 @@ final class GameModel: ObservableObject {
         // 지뢰 대결(공유): 시작 안전 영역의 열림도 양쪽이 같은 시드라 동일하다.
         minesPlaced = true
         autoFlagTickets = min(autoFlagSupplier(), GachaItem.flag.perGameCap)   // 대전·협동도 보유 인벤토리에서 한 판 상한까지(봇은 0)
+        radarTickets = min(radarSupplier(), difficulty.radarCap)   // 레이더도 난이도별 상한까지(봇은 0)
         state = .playing
         startTimer()
     }
@@ -389,6 +410,7 @@ final class GameModel: ObservableObject {
         didContinue = s.didContinue   // 부활 쓴 판이면 복원 후 클리어해도 기록 제외 유지
         usedAutoFlagThisGame = s.usedItem ?? true   // 구버전 스냅샷(값 없음)은 보수적으로 '사용'으로 취급(무아이템 칭호 오지급 방지)
         autoFlagTickets = min(autoFlagSupplier(), Self.soloAutoFlagCap(difficulty))   // 복원 판도 보유 인벤토리 기준 난이도별 상한까지
+        radarTickets = min(radarSupplier(), difficulty.radarCap)   // 레이더도 난이도별 상한까지
         soloWinResult = nil
         let c = diff.cols
         grid = (0..<diff.rows).map { row in
@@ -592,6 +614,50 @@ final class GameModel: ObservableObject {
         }
         // 지뢰 대결: 자동깃발로 마지막 지뢰까지 차지되면 보드가 끝난다.
         if shared && rule == .score { checkClaimEnd() }
+        return true
+    }
+
+    // MARK: - 레이더(아이템)
+
+    /// 레이더: 남아 있는 땅(닫힌 비지뢰 칸) 중 '숫자칸'(adjacent > 0)을 무작위로 최대 3칸 열어 준다.
+    /// 솔로·대전에서 쓸 수 있다(협동 '너에게 닿기를'·보물찾기 제외). 한 판 상한은 난이도별(`radarCap`).
+    /// - 열 숫자칸이 하나도 없으면 티켓을 쓰지 않고 false.
+    /// - 빈칸(adjacent == 0)은 열지 않는다(플러드로 과하게 열리는 걸 막아 '숫자칸 3개'만 준다).
+    /// - 공유 보드(대전)에서는 연 칸을 상대에게 동기화한다.
+    /// - 아이템을 썼으니 '무아이템 클리어' 칭호 대상에서는 제외하되, 기록/랭킹에는 정상 반영한다.
+    @discardableResult
+    func useRadar() -> Bool {
+        guard state == .playing, radarTickets > 0 else { return false }
+
+        // 남아 있는 땅의 '숫자칸'만 후보: 닫힘·비지뢰·깃발 없음·adjacent > 0
+        var candidates: [(Int, Int)] = []
+        for r in 0..<rows {
+            for c in 0..<cols {
+                let cell = grid[r][c]
+                if !cell.isRevealed && !cell.isMine && !cell.isFlagged && cell.adjacent > 0 {
+                    candidates.append((r, c))
+                }
+            }
+        }
+        guard !candidates.isEmpty else { return false }   // 열 숫자칸이 없으면 티켓을 쓰지 않는다
+
+        onLocalAction?()
+        radarTickets -= 1
+        usedAutoFlagThisGame = true   // 아이템을 썼으니 '무아이템 클리어' 칭호 대상에서 제외
+        onConsumeRadar?()             // 보유 인벤토리에서도 1개 영구 차감
+
+        if shared {
+            pendingSafe.removeAll(keepingCapacity: true)
+            pendingExploded.removeAll(keepingCapacity: true)
+        }
+        for (r, c) in candidates.shuffled().prefix(3) {
+            grid[r][c].isRevealed = true
+            if shared { pendingSafe.append(r * cols + c) }   // 공유 보드: 연 칸을 상대에게 전송
+        }
+        if shared { flushPendingReveals() }
+
+        // 안전 칸을 열었으니 보드 완료를 검사한다(지뢰 대결만 '모든 지뢰 차지'로 판단).
+        if shared && rule == .score { checkClaimEnd() } else { checkWin() }
         return true
     }
 
