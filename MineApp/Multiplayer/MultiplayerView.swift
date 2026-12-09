@@ -59,11 +59,10 @@ struct MultiplayerView: View {
             case .racing, .finished: raceView
             }
 
-            // 자동깃발 아이템 — 솔로처럼 초급·중급은 우하단 플로팅, 고급·최고급은 오른쪽 엣지 서랍.
+            // 자동깃발 아이템 — 솔로처럼 오른쪽 엣지 서랍.
             if vm.flow == .racing {
                 AutoFlagDock(tickets: vm.game.autoFlagTickets,
                              isPlaying: vm.game.state == .playing,
-                             usesEdgeDrawer: vm.game.difficulty == .expert || vm.game.difficulty == .ultimate,
                              probing: $probing,
                              drawerBottomPadding: vm.game.difficulty.prefersLandscape ? 40 : 96,
                              radarTickets: vm.game.radarTickets,

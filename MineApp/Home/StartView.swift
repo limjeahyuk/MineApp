@@ -50,6 +50,8 @@ enum GameLaunch: Identifiable {
 /// 앱 루트 — 시작 페이지와 각 게임 화면(혼자·대전·멀티)을 전환한다.
 struct RootView: View {
     @State private var launch: GameLaunch? = nil
+    /// 첫 진입 온보딩을 보는 중인 게임 — [시작하기]를 누르면 실제로 시작한다.
+    @State private var onboarding: GameLaunch? = nil
     /// 사용자가 고른 화면 테마. 루트에서 적용하면 시트를 포함한 앱 전체에 반영된다.
     @ObservedObject private var theme = ThemeManager.shared
     /// 적용 중인 색상 테마(스킨). 루트에서 관찰해 시작 시 저장된 테마를 반영하고, 바뀌면 화면을 다시 그린다.
@@ -81,6 +83,21 @@ struct RootView: View {
         // 홈에서만 시작 공지 팝업을 띄운다(게임 중에는 가린다).
         .overlay { noticePopupOverlay }
         .animation(.easeInOut(duration: 0.2), value: notices.popup)
+        // 게임 종류별 첫 진입 연습 보드(한 번만).
+        .overlay {
+            if let pending = onboarding {
+                let kind = OnboardKind(pending)
+                let finish = {
+                    kind.markSeen()
+                    onboarding = nil
+                    start(pending)
+                }
+                PracticeView(script: kind.script, finishTitle: "실전 시작하기", onFinish: finish)
+                    .transition(.opacity)
+                .zIndex(20)
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: onboarding?.id)
         // 콜드 런치: onOpenURL이 화면보다 먼저 도착해 보관해 둔 입장 요청을 소비한다.
         .onAppear(perform: consumePendingDeepLink)
         // 시작 시 한 번 공지를 불러와 팝업 후보를 고른다.
@@ -149,6 +166,7 @@ struct RootView: View {
 
     /// 난이도에 맞춰 방향을 맞추고 게임 화면으로 전환 (최고급은 세로 기본 + 가로 허용)
     private func start(_ launch: GameLaunch) {
+        guard OnboardKind(launch).seen else { onboarding = launch; return }
         setAppOrientation(launch.prefersLandscape ? bigBoardOrientations : .portrait)
         withAnimation(.easeInOut(duration: 0.25)) { self.launch = launch }
     }
@@ -173,6 +191,8 @@ struct StartView: View {
     @State private var showRanking = false
     /// 공략 튜토리얼 시트 표시 여부
     @State private var showTutorial = false
+    /// ? 버튼으로 연 연습 보드(모드별).
+    @State private var practice: OnboardKind?
     /// 내 정보 시트 표시 여부
     @State private var showProfile = false
     /// 환경설정 시트 표시 여부
@@ -257,6 +277,9 @@ struct StartView: View {
         .sheet(isPresented: $showTutorial) {
             TutorialView(onClose: { showTutorial = false })
         }
+        .fullScreenCover(item: $practice) { kind in
+            PracticeView(script: kind.script, finishTitle: "닫기") { practice = nil }
+        }
         // 홈 진입 시 선물함을 한 번 불러와 안 받은 선물 뱃지를 띄운다.
         .task { await mail.reload() }
     }
@@ -271,6 +294,9 @@ struct StartView: View {
                 subtitle: "초급 · 중급 · 고급 난이도 도전",
                 color: Color(red: 0.25, green: 0.55, blue: 0.95)
             ) { showSolo = true }
+            .overlay(alignment: .topTrailing) {
+                PracticeHelpButton { practice = .solo }
+            }
 
             modeCard(
                 emoji: "🏁",

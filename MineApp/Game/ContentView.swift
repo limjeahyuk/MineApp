@@ -12,7 +12,7 @@ struct ContentView: View {
     @State private var flagMode = false      // 깃발 모드: 탭=깃발, 길게=칸 열기
     @State private var boardZoomed = false    // 확대 모드: 보드를 키우고 드래그로 이동
     @State private var probing = false        // 자동깃발 발동 대기: 다음에 탭한 숫자칸 주변 지뢰에 깃발을 꽂는다
-    @State private var drawerOpen = false     // 고급+ 아이템 엣지 서랍 열림 여부
+    @State private var drawerOpen = false     // 아이템 엣지 서랍 열림 여부
     @State private var drawerOffsetY: CGFloat = 0       // 엣지 손잡이 세로 위치(드래그로 이동, 0=가운데)
     @GestureState private var drawerDrag: CGFloat = 0   // 드래그 중 실시간 이동량
     @State private var showLossPopup = false // 패배 시 재시도 팝업
@@ -55,23 +55,14 @@ struct ContentView: View {
     private let itemAccent = Color(red: 0.58, green: 0.42, blue: 0.96)   // 자동깃발(아이템) 보라
     private let radarAccent = Color(red: 0.20, green: 0.68, blue: 0.86)   // 레이더(아이템) 하늘색
 
-    /// 고급·최고급은 칸이 많아 화면이 빽빽하므로, 아이템을 엣지 탭(서랍)에 숨긴다.
-    /// 초급·중급은 여유가 있어 하단에 떠 있는 버튼으로 둔다.
-    private var itemUsesEdgeDrawer: Bool {
-        game.difficulty == .expert || game.difficulty == .ultimate
-    }
-
     var body: some View {
         content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(appBackground.ignoresSafeArea())
-            // 자동깃발: 초급·중급은 하단 플로팅, 고급+는 오른쪽 엣지 서랍. (팝업 위로 겹치지 않게 팝업 전에 둔다)
-            .overlay(alignment: .bottomTrailing) {
-                if !itemUsesEdgeDrawer && !anyPopupShowing { bottomFloatingItem }
-            }
+            // 아이템은 전 난이도 오른쪽 엣지 서랍. (팝업 위로 겹치지 않게 팝업 전에 둔다)
             // 엣지 서랍은 세로 정중앙이 아니라 바닥에서 살짝 위에 둔다(엄지로 닿기 좋게).
             .overlay(alignment: .bottomTrailing) {
-                if itemUsesEdgeDrawer && !anyPopupShowing {
+                if !anyPopupShowing {
                     edgeDrawer.padding(.bottom, isCompactLayout ? 40 : 96)
                 }
             }
@@ -517,19 +508,7 @@ struct ContentView: View {
         .animation(.easeInOut(duration: 0.15), value: game.radarTickets)
     }
 
-    /// 초급·중급: 화면 우측 하단에 떠 있는 아이템 버튼 (가운데 안내문구와 겹치지 않게 코너에 둔다)
-    private var bottomFloatingItem: some View {
-        VStack(alignment: .trailing, spacing: 8) {
-            if game.radarTickets > 0 {
-                radarButton(dense: false)
-            }
-            itemButton(dense: false)
-        }
-        .padding(.trailing, 14)
-        .padding(.bottom, 52)
-    }
-
-    /// 고급·최고급: 오른쪽 가장자리 탭(서랍). 탭을 누르면 아이템이 슬라이드로 나오고, 아이템을 눌러 발동한다.
+    /// 오른쪽 가장자리 탭(서랍). 탭을 누르면 아이템이 슬라이드로 나오고, 아이템을 눌러 발동한다.
     private var edgeDrawer: some View {
         HStack(spacing: 0) {
             if drawerOpen {

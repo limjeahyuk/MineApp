@@ -1,16 +1,13 @@
 import SwiftUI
 
 /// 자동깃발(아이템) 도크 — 솔로·대전·협동 공용.
-/// - 초급·중급: 화면 우측 하단에 떠 있는 버튼(아래 빈 공간).
-/// - 고급·최고급: 오른쪽 가장자리 탭(서랍 `<`). 손잡이를 눌러 열고, 위아래로 드래그해 위치를 옮긴다.
+/// 전 난이도 오른쪽 가장자리 탭(서랍 `<`). 손잡이를 눌러 열고, 위아래로 드래그해 위치를 옮긴다.
 /// `probing`이 켜지면 호출부(BoardView)가 보드 탭을 자동깃발(onProbe)로 보낸다.
 struct AutoFlagDock: View {
     let tickets: Int
     let isPlaying: Bool
-    /// 칸이 많아 화면이 빽빽한 큰 보드는 아이템을 오른쪽 엣지 서랍에 숨긴다(고급·최고급·보물찾기).
-    let usesEdgeDrawer: Bool
     @Binding var probing: Bool
-    /// 엣지 서랍을 쓰는 큰 보드에서 바닥으로부터 띄울 높이(가로/세로에 따라 호출부가 조절).
+    /// 엣지 서랍을 바닥으로부터 띄울 높이(가로/세로에 따라 호출부가 조절).
     var drawerBottomPadding: CGFloat = 96
     /// 확성기 아이템(‘너에게 닿기를’ 전용) 남은 수 — nil이면 확성기 항목 없음(자동깃발만 표시).
     /// 값이 있으면 같은 우측 엣지 서랍 안에 확성기 버튼을 함께 넣는다.
@@ -40,13 +37,7 @@ struct AutoFlagDock: View {
     private var anyItemReady: Bool { isPlaying && (tickets > 0 || (megaphoneTickets ?? 0) > 0 || (radarTickets ?? 0) > 0) }
 
     var body: some View {
-        Group {
-            if usesEdgeDrawer {
-                edgeDrawer.padding(.bottom, drawerBottomPadding)
-            } else {
-                bottomFloatingItem
-            }
-        }
+        edgeDrawer.padding(.bottom, drawerBottomPadding)
         // 칩들의 자연 너비 중 최댓값을 모아 chipWidth로 — 모든 칩이 같은 너비가 되도록 되먹임.
         .onPreferenceChange(ItemChipWidthKey.self) { w in
             if w > 0 { chipWidth = w }
@@ -176,19 +167,7 @@ struct AutoFlagDock: View {
         .animation(.easeInOut(duration: 0.15), value: count)
     }
 
-    /// 초급·중급: 화면 우측 하단에 떠 있는 아이템 버튼(레이더가 있으면 위에 함께 쌓는다).
-    private var bottomFloatingItem: some View {
-        VStack(alignment: .trailing, spacing: 8) {
-            if radarTickets != nil {
-                radarItemButton(dense: false)
-            }
-            itemButton(dense: false)
-        }
-        .padding(.trailing, 14)
-        .padding(.bottom, 52)
-    }
-
-    /// 고급·최고급: 오른쪽 가장자리 탭(서랍). 탭을 누르면 아이템이 슬라이드로 나오고, 아이템을 눌러 발동한다.
+    /// 오른쪽 가장자리 탭(서랍). 탭을 누르면 아이템이 슬라이드로 나오고, 아이템을 눌러 발동한다.
     private var edgeDrawer: some View {
         HStack(spacing: 0) {
             if drawerOpen {

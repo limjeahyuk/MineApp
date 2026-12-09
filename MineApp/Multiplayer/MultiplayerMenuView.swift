@@ -25,6 +25,13 @@ struct MultiplayerMenuView: View {
             case .touch:    return "너에게 닿기를"
             }
         }
+        var practice: OnboardKind {
+            switch self {
+            case .mine:     return .mine
+            case .treasure: return .treasure
+            case .touch:    return .touch
+            }
+        }
         var accent: Color {
             switch self {
             case .mine:     return Color(red: 0.25, green: 0.55, blue: 0.95)
@@ -43,6 +50,8 @@ struct MultiplayerMenuView: View {
     @State private var code = ""
     /// 상점 시트 표시 여부(상단 코인 칩).
     @State private var showShop = false
+    /// ? 버튼으로 연 연습 보드(게임별).
+    @State private var practice: OnboardKind?
 
     private var normalizedCode: String { RoomCode.normalize(code) }
 
@@ -93,6 +102,9 @@ struct MultiplayerMenuView: View {
         }
         .sheet(isPresented: $showShop) {
             ShopView(initialTab: .coins, onClose: { showShop = false })
+        }
+        .fullScreenCover(item: $practice) { kind in
+            PracticeView(script: kind.script, finishTitle: "닫기") { practice = nil }
         }
     }
 
@@ -149,7 +161,12 @@ struct MultiplayerMenuView: View {
 
     private var gameSwitcher: some View {
         HStack(spacing: 6) {
-            ForEach(Game.allCases) { gameTab($0) }
+            ForEach(Game.allCases) { g in
+                gameTab(g)
+                    .overlay(alignment: .topTrailing) {
+                        PracticeHelpButton { practice = g.practice }
+                    }
+            }
         }
         .padding(5)
         .background(RoundedRectangle(cornerRadius: 16).fill(Theme.fill))

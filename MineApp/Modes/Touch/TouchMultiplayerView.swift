@@ -42,7 +42,6 @@ struct TouchMultiplayerView: View {
             if vm.flow == .racing {
                 AutoFlagDock(tickets: vm.game.autoFlagTickets,
                              isPlaying: vm.game.state == .playing && !vm.game.stunned,
-                             usesEdgeDrawer: true,
                              probing: $probing,
                              drawerBottomPadding: 40,
                              megaphoneTickets: vm.game.megaphoneTickets,

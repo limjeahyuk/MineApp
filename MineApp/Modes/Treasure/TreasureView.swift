@@ -30,7 +30,6 @@ struct TreasureView: View {
             if game.state == .playing {
                 AutoFlagDock(tickets: game.autoFlagTickets,
                              isPlaying: game.state == .playing,
-                             usesEdgeDrawer: true,
                              probing: $probing,
                              drawerBottomPadding: 110)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
