@@ -28,25 +28,30 @@
 <body>
   <h1>개인정보 처리방침</h1>
   <p class="sub">지뢰찾기 아레나 (Minesweeper Arena)</p>
-  <p class="updated">시행일: 2026년 6월 29일</p>
+  <p class="updated">시행일: 2026년 6월 29일 · 최종 수정일: 2026년 12월 28일</p>
 
   <p>본 방침은 <strong>지뢰찾기 아레나</strong>(이하 "앱")가 이용자의 개인정보를 어떻게 수집·이용·보호하는지를 설명합니다. 개발자(임재혁)는 이용자의 개인정보를 중요하게 생각하며, 관련 법령을 준수합니다.</p>
 
   <h2>1. 수집하는 정보</h2>
-  <p>앱은 회원가입이나 실명 정보를 요구하지 않습니다. 다음 정보가 수집·처리됩니다.</p>
+  <p>앱은 회원가입 없이 이용할 수 있습니다. 다음 정보가 수집·처리됩니다.</p>
   <table>
     <tr><th>구분</th><th>항목</th><th>수집 방법</th></tr>
     <tr><td>이용자 입력</td><td>닉네임, 게임 기록(점수·기록·코인), 보유 칭호·아이템</td><td>이용자가 직접 입력하거나 게임 플레이 중 생성</td></tr>
     <tr><td>자동 생성 식별자</td><td>익명 인증 ID(Firebase Anonymous Auth)</td><td>앱 최초 실행 시 자동 부여(실명·연락처와 무관)</td></tr>
-    <tr><td>광고 식별자</td><td>광고 식별자(IDFA), 기기 정보</td><td>광고 제공(Google AdMob) 과정에서 수집</td></tr>
+    <tr><td>기기 식별값</td><td>앱이 자체 생성하는 임의 식별자(UUID)</td><td>랭킹에서 "내 기록"을 구분하기 위해 자동 생성</td></tr>
+    <tr><td>계정 연동(선택)</td><td>이메일 주소, 이름(닉네임 제안용)</td><td>이용자가 Apple 또는 Google 로그인으로 계정을 연동할 때 제공</td></tr>
+    <tr><td>광고 식별자</td><td>광고 식별자(iOS IDFA, Android 광고 ID), 기기 정보</td><td>광고 제공(Google AdMob) 과정에서 수집</td></tr>
     <tr><td>사용·진단 데이터</td><td>앱 사용 기록, 상호작용, 오류·성능 데이터</td><td>서비스 운영 과정에서 자동 수집</td></tr>
   </table>
+
+  <p><strong>결제 정보:</strong> 앱은 인앱 결제(광고 제거, iOS는 코인 충전 포함)를 제공합니다. 결제는 Apple App Store 또는 Google Play가 처리하며, 앱은 신용카드 번호 등 결제 수단 정보를 수집·저장하지 않습니다. 중복 지급을 막기 위한 거래 번호와 광고 제거 여부는 기기에만 저장되고, 구매한 코인은 코인 잔액에 합산됩니다.</p>
 
   <h2>2. 이용 목적</h2>
   <ul>
     <li>실시간 대전·협동 플레이 및 랭킹(리더보드) 제공</li>
     <li>게임 진행 상황·코인·칭호의 저장 및 기기 간 동기화</li>
-    <li>보상형 광고 제공 및 광고 품질·빈도 관리</li>
+    <li>인앱 결제 상품 지급 및 구매 복원</li>
+    <li>광고(배너·전면·보상형) 제공 및 광고 품질·빈도 관리</li>
     <li>오류 진단 및 서비스 품질 개선</li>
   </ul>
 
@@ -55,19 +60,21 @@
   <table>
     <tr><th>서비스</th><th>제공자</th><th>용도</th><th>정책</th></tr>
     <tr><td>Google AdMob</td><td>Google LLC</td><td>모바일 광고 제공</td><td><a href="https://policies.google.com/privacy" target="_blank" rel="noopener">정책 보기</a></td></tr>
-    <tr><td>Firebase (Authentication, Realtime Database, Cloud Firestore)</td><td>Google LLC</td><td>익명 인증, 랭킹·대전·데이터 저장</td><td><a href="https://firebase.google.com/support/privacy" target="_blank" rel="noopener">정책 보기</a></td></tr>
+    <tr><td>Firebase (Authentication, Realtime Database, Cloud Firestore)</td><td>Google LLC</td><td>익명·연동 인증, 랭킹·대전·데이터 저장</td><td><a href="https://firebase.google.com/support/privacy" target="_blank" rel="noopener">정책 보기</a></td></tr>
+    <tr><td>Apple 로그인, App Store 결제</td><td>Apple Inc.</td><td>계정 연동, 인앱 결제 처리</td><td><a href="https://www.apple.com/legal/privacy/" target="_blank" rel="noopener">정책 보기</a></td></tr>
+    <tr><td>Google 로그인, Google Play 결제</td><td>Google LLC</td><td>계정 연동, 인앱 결제 처리</td><td><a href="https://policies.google.com/privacy" target="_blank" rel="noopener">정책 보기</a></td></tr>
   </table>
 
   <h2>4. 추적 및 광고 식별자(IDFA)</h2>
   <p>앱은 맞춤형 광고를 위해 광고 식별자(IDFA)를 사용할 수 있습니다. iOS의 <strong>앱 추적 투명성(App Tracking Transparency)</strong> 정책에 따라, 앱은 추적 전에 이용자에게 동의를 요청합니다. 이용자는 <em>설정 &gt; 개인정보 보호 및 보안 &gt; 추적</em>에서 언제든지 추적을 거부하거나 철회할 수 있습니다. 동의하지 않아도 앱 이용에는 제한이 없으며, 비맞춤형 광고가 제공될 수 있습니다.</p>
 
   <h2>5. 보유 및 파기</h2>
-  <p>수집된 정보는 서비스 제공에 필요한 기간 동안 보관되며, 목적 달성 후 또는 이용자의 삭제 요청 시 지체 없이 파기합니다. 익명 데이터는 이용자가 앱을 삭제하거나 데이터 초기화를 요청하면 제거됩니다.</p>
+  <p>수집된 정보는 서비스 제공에 필요한 기간 동안 보관되며, 목적 달성 후 또는 이용자의 삭제 요청 시 지체 없이 파기합니다. 앱을 삭제하면 기기에 저장된 데이터가 삭제되고, 앱에서 계정을 삭제하면 서버에 저장된 백업·랭킹 기록과 인증 계정이 삭제됩니다.</p>
 
   <h2>6. 이용자의 권리</h2>
   <ul>
     <li>광고 추적 거부: iOS 설정에서 추적 권한을 끌 수 있습니다.</li>
-    <li>데이터 삭제: 앱 내 데이터 초기화 또는 아래 이메일로 삭제를 요청할 수 있습니다.</li>
+    <li>데이터 삭제: 앱의 <em>내 정보 &gt; 계정 삭제</em>에서 직접 삭제하거나 아래 이메일로 요청할 수 있습니다.</li>
   </ul>
 
   <h2>7. 아동의 개인정보</h2>
